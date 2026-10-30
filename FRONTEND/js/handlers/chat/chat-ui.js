@@ -1,48 +1,35 @@
 // js/handlers/chat/chat-ui.js
 import { state } from '../../app.js';
 import { showScreen } from '../../ui.js';
-import { 
-    setCurrentChat, 
-    getCurrentChat, 
-    getChatDisplayName, 
-    isGroupChat,
-    createRealChatWithUser,
-    refreshChatsList,
-    fetchAndCacheUserName,
-    loadAllUsersMap
+import {
+    getCurrentChat,
+    getChatDisplayName,
+    isGroupChat
 } from './chat-core.js';
 import { loadMessagesFromServer } from './chat-messages.js';
 import { showChatContextMenu } from '../groups/index.js';
+import { escapeHtml } from '../../utils/domUtils.js';
+import { showErrorToast } from '../../utils/notificationUtils.js';
 
-function escapeHtml(str) {
-    if (!str) return str;
-    return str
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
-}
+export async function updateChatAreaUI(loadMessages = true) {
+    console.log(`Полное обновление UI чата, currentChat: ${state.currentChat}, loadMessages: ${loadMessages}`);
 
-export async function updateChatAreaUI() {
-    console.log('Полное обновление UI чата, currentChat:', state.currentChat);
-    
     const messagesDiv = document.getElementById('messages');
     const messageInput = document.querySelector('.message-input');
     const chatArea = document.querySelector('.chat-area');
     const chatName = document.getElementById('chat-name');
     const chatStatus = document.getElementById('chat-status');
     const chatHeaderAvatar = document.querySelector('.chat-avatar-placeholder span');
-    
+
     if (!messagesDiv || !messageInput || !chatArea) return;
-    
+
     const oldPlaceholder = document.getElementById('chat-placeholder');
     if (oldPlaceholder) oldPlaceholder.remove();
-    
+
     if (getCurrentChat()) {
         messagesDiv.style.display = 'flex';
         messageInput.style.display = 'flex';
-        
+
         const currentChatObj = state.chats?.find(c => c.id === state.currentChat);
         if (currentChatObj) {
             const displayName = getChatDisplayName(currentChatObj);
@@ -59,16 +46,18 @@ export async function updateChatAreaUI() {
                 }
             }
         }
-        
-        await loadMessagesFromServer(getCurrentChat());
+
+        if (loadMessages) {
+            await loadMessagesFromServer(getCurrentChat());
+        }
     } else {
         messagesDiv.style.display = 'none';
         messageInput.style.display = 'none';
-        
+
         if (chatName) chatName.textContent = 'Выберите чат';
         if (chatStatus) chatStatus.textContent = '';
         if (chatHeaderAvatar) chatHeaderAvatar.textContent = '💬';
-        
+
         const placeholder = document.createElement('div');
         placeholder.id = 'chat-placeholder';
         placeholder.className = 'chat-placeholder';
@@ -79,89 +68,32 @@ export async function updateChatAreaUI() {
                 <p>Нажмите на чат в списке слева, чтобы начать переписку</p>
             </div>
         `;
-        
+
         chatArea.insertBefore(placeholder, messagesDiv);
     }
 }
+
 
 export async function updateChatAreaUIOnly() {
-    console.log('Обновление UI чата (без загрузки сообщений), currentChat:', state.currentChat);
-    
-    const messagesDiv = document.getElementById('messages');
-    const messageInput = document.querySelector('.message-input');
-    const chatArea = document.querySelector('.chat-area');
-    const chatName = document.getElementById('chat-name');
-    const chatStatus = document.getElementById('chat-status');
-    const chatHeaderAvatar = document.querySelector('.chat-avatar-placeholder span');
-    
-    if (!messagesDiv || !messageInput || !chatArea) return;
-    
-    const oldPlaceholder = document.getElementById('chat-placeholder');
-    if (oldPlaceholder) oldPlaceholder.remove();
-    
-    if (getCurrentChat()) {
-        messagesDiv.style.display = 'flex';
-        messageInput.style.display = 'flex';
-        
-        const currentChatObj = state.chats?.find(c => c.id === state.currentChat);
-        if (currentChatObj) {
-            const displayName = getChatDisplayName(currentChatObj);
-            if (chatName) chatName.textContent = displayName;
-            if (chatHeaderAvatar) {
-                chatHeaderAvatar.textContent = isGroupChat(currentChatObj) ? '👥' : '💬';
-            }
-            if (chatStatus) {
-                if (isGroupChat(currentChatObj)) {
-                    const participantsCount = currentChatObj.participants?.length || 0;
-                    chatStatus.textContent = `${participantsCount} участников`;
-                } else {
-                    chatStatus.textContent = '';
-                }
-            }
-        }
-    } else {
-        messagesDiv.style.display = 'none';
-        messageInput.style.display = 'none';
-        
-        if (chatName) chatName.textContent = 'Выберите чат';
-        if (chatStatus) chatStatus.textContent = '';
-        if (chatHeaderAvatar) chatHeaderAvatar.textContent = '💬';
-        
-        const placeholder = document.createElement('div');
-        placeholder.id = 'chat-placeholder';
-        placeholder.className = 'chat-placeholder';
-        placeholder.innerHTML = `
-            <div class="placeholder-content">
-                <div class="placeholder-icon">💬</div>
-                <h3>Выберите чат для общения</h3>
-                <p>Нажмите на чат в списке слева, чтобы начать переписку</p>
-            </div>
-        `;
-        
-        chatArea.insertBefore(placeholder, messagesDiv);
-    }
+    return updateChatAreaUI(false);
 }
 
 export function createChatItemElement(chat) {
     const chatItem = document.createElement('div');
     chatItem.className = 'chat-item';
     chatItem.dataset.chatId = chat.id;
-    
+
     let displayName = getChatDisplayName(chat);
     const isGroup = isGroupChat(chat);
     const typeIcon = isGroup ? '👥 ' : '💬 ';
     const pinIcon = chat.pinned ? '📌 ' : '';
     const unreadBadge = chat.unread_count > 0 ? `<span class="unread-badge">${chat.unread_count}</span>` : '';
-    
-    // Для пустых чатов показываем индикатор "Нет сообщений"
-    const hasMessages = chat.last_message !== null && chat.last_message !== undefined;
-    const emptyIndicator = !hasMessages && !isGroup ? '<span style="font-size: 0.7rem; opacity: 0.5; margin-left: 5px;"></span>' : '';
-    
+
     chatItem.innerHTML = `
-        <div style="display: flex; justify-content: space-between; align-items: center; width: 100%;">
-            <div style="display: flex; align-items: center; gap: 8px;">
+        <div class="chat-item-row">
+            <div class="chat-item-name">
                 <span>${typeIcon}</span>
-                <span class="chat-name-span">${pinIcon}${escapeHtml(displayName)}${emptyIndicator}</span>
+                <span class="chat-name-span">${pinIcon}${escapeHtml(displayName)}</span>
             </div>
             ${unreadBadge}
         </div>
@@ -170,6 +102,7 @@ export function createChatItemElement(chat) {
     chatItem.addEventListener('click', async () => {
         document.querySelectorAll('.chat-item').forEach(ci => ci.classList.remove('active'));
         chatItem.classList.add('active');
+        const { setCurrentChat } = await import('./chat-core.js');
         await setCurrentChat(chat.id);
     });
 
@@ -200,7 +133,7 @@ export function setupAvatar() {
     if (avatarWrapper) {
         const newAvatarWrapper = avatarWrapper.cloneNode(true);
         avatarWrapper.parentNode.replaceChild(newAvatarWrapper, avatarWrapper);
-        
+
         newAvatarWrapper.addEventListener('click', () => {
             showScreen('profile');
         });
@@ -208,18 +141,5 @@ export function setupAvatar() {
 }
 
 export function showErrorMessage(message) {
-    let errorToast = document.querySelector('.error-toast');
-    
-    if (!errorToast) {
-        errorToast = document.createElement('div');
-        errorToast.className = 'error-toast';
-        document.body.appendChild(errorToast);
-    }
-    
-    errorToast.textContent = message;
-    errorToast.style.display = 'block';
-    
-    setTimeout(() => {
-        errorToast.style.display = 'none';
-    }, 3000);
+    showErrorToast(message);
 }

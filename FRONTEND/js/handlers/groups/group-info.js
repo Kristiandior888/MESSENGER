@@ -14,13 +14,22 @@ export function showGroupInfo(groupId) {
         console.error('Группа не найдена или это не групповой чат');
         return;
     }
-    
+
     fetch('pages/group-info.html')
         .then(response => response.text())
         .then(html => {
             const modalContainer = document.createElement('div');
             modalContainer.innerHTML = html;
-            document.body.appendChild(modalContainer.firstChild);
+
+            // Ищем модалку по ID, а не берём firstChild
+            // (в HTML может быть комментарий перед div-ом)
+            const modalElement = modalContainer.querySelector('#group-info-modal');
+            if (!modalElement) {
+                console.error('Не удалось найти #group-info-modal в загруженном HTML');
+                return;
+            }
+
+            document.body.appendChild(modalElement);
             setupGroupInfoModalHandlers(group);
         })
         .catch(error => {
@@ -41,94 +50,77 @@ async function setupGroupInfoModalHandlers(group) {
     const pinnedCheckbox = document.getElementById('group-pinned');
     const participantsList = document.getElementById('participants-list');
     const participantsCount = document.getElementById('participants-count');
-    
+
     if (!modal) {
         console.error('Модальное окно не найдено');
         return;
     }
-    
-    // Заполняем название группы
+
     if (groupNameEl) {
         groupNameEl.textContent = group.name || 'Групповой чат';
     }
-    
-    // Настройки уведомлений
+
     if (notificationsCheckbox) {
         notificationsCheckbox.checked = group.notifications !== false;
         notificationsCheckbox.addEventListener('change', (e) => {
             group.notifications = e.target.checked;
             console.log(`Уведомления для группы ${group.name}: ${e.target.checked}`);
-            // TODO: Сохранить настройку на сервере
         });
     }
-    
-    // Настройки закрепления
+
     if (pinnedCheckbox) {
         pinnedCheckbox.checked = group.pinned || false;
         pinnedCheckbox.addEventListener('change', (e) => {
             group.pinned = e.target.checked;
             updateChatsList();
             console.log(`Закрепление для группы ${group.name}: ${e.target.checked}`);
-            // TODO: Сохранить настройку на сервере
         });
     }
-    
-    // Загружаем участников
+
     await loadAndRenderParticipants(group, participantsList, participantsCount);
-    
-    // Закрытие модального окна
+
     const closeModalWindow = () => modal.remove();
-    
+
     if (closeBtn) closeBtn.addEventListener('click', closeModalWindow);
     if (closeBtn2) closeBtn2.addEventListener('click', closeModalWindow);
-    
+
     modal.addEventListener('click', (e) => {
         if (e.target === modal) closeModalWindow();
     });
 }
 
-/**
- * Загрузка и отображение участников группы
+
+/** 
+ * Загрузка и отображение участников группы.
+ * Участники приходят с сервера в поле `participants` как массив объектов User,
+ * отдельные запросы GetUser делать НЕ нужно.
  */
 async function loadAndRenderParticipants(group, participantsList, participantsCount) {
     if (!participantsList) return;
-    
+
     try {
-        const { service } = await initGrpc();
-        const participants = [];
-        
-        for (const userId of group.participant_ids || []) {
-            try {
-                const response = await service.getUser(userId);
-                if (response.user) {
-                    participants.push({
-                        id: userId,
-                        name: response.user.name || response.user.email.split('@')[0],
-                        email: response.user.email,
-                        avatar: response.user.avatar_url,
-                        isCreator: userId === group.created_by
-                    });
-                }
-            } catch (error) {
-                console.error('Ошибка загрузки участника:', error);
-                participants.push({
-                    id: userId,
-                    name: 'Неизвестный',
-                    email: '',
-                    avatar: null,
-                    isCreator: false
-                });
-            }
-        }
-        
+        // Участники уже пришли с сервера вместе с чатом
+        const participants = (group.participants || []).map(user => ({
+            id: user.id,
+            name: user.name || user.email?.split('@')[0] || 'Пользователь',
+            email: user.email || '',
+            avatar: user.avatar_url || null,
+            isCreator: user.id === group.created_by,
+        }));
+
         if (participantsCount) {
             participantsCount.textContent = participants.length;
         }
-        
+
+        if (participants.length === 0) {
+            participantsList.innerHTML = '<div class="no-contacts">Нет данных об участниках</div>';
+            return;
+        }
+
         renderParticipantsList(participantsList, participants);
     } catch (error) {
-        console.error('Ошибка загрузки участников группы:', error);
-        participantsList.innerHTML = '<div class="error" style="padding: 20px; text-align: center;">Ошибка загрузки участников</div>';
+        console.error('Ошибка отображения участников группы:', error);
+        participantsList.innerHTML = '<div class="no-contacts">Ошибка загрузки участников</div>';
     }
 }
 
@@ -137,13 +129,15 @@ async function loadAndRenderParticipants(group, participantsList, participantsCo
  */
 function renderParticipantsList(container, participants) {
     container.innerHTML = '';
-    
+
     participants.forEach(participant => {
         const participantItem = document.createElement('div');
         participantItem.className = 'participant-item';
         participantItem.innerHTML = `
             <div class="participant-avatar">
-                ${participant.avatar ? `<img src="${participant.avatar}" alt="avatar">` : '👤'}
+                ${participant.avatar
+                    ? `<img src="${participant.avatar}" alt="avatar">`
+                    : '👤'}
             </div>
             <div class="participant-info">
                 <div class="participant-name">
@@ -160,7 +154,7 @@ function renderParticipantsList(container, participants) {
 /**
  * Показать ошибку
  */
-function showError(message) {
-    const { showErrorMessage } = require('../chat/chat-ui.js');
+async function showError(message) {
+    const { showErrorMessage } = await import('../chat/chat-ui.js');
     showErrorMessage(message);
 }
