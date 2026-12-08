@@ -1,11 +1,11 @@
 {
-  "name": "sobor-admin-panel",
+  "name": "nexus-admin-panel",
   "version": "1.0.0",
-  "description": "Админ-панель для мессенджера Собор",
+  "description": "Админ-панель для мессенджера Nexus",
   "main": "main.cjs",
   "scripts": {
     "start": "electron .",
-    "build": "electron-packager . SoborAdmin --platform=win32 --arch=x64 --out=release --overwrite --icon=assets/icon.ico"
+    "build": "electron-packager . NexusAdmin --platform=win32 --arch=x64 --out=release --overwrite --icon=assets/icon.ico"
   },
   "devDependencies": {
     "electron": "^40.4.1",
