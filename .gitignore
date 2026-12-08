@@ -1,8 +1,8 @@
 # Dependencies
 node_modules/
-FRONTEND/node_modules/
+desktop-client/node_modules/
 BACKEND/node_modules/
-frontend/node_modules/
+desktop-client/node_modules/
 backend/node_modules/
 
 # Logs
