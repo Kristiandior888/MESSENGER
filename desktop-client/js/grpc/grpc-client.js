@@ -3,7 +3,7 @@ const fs = require('fs');
 const grpc = require('@grpc/grpc-js');
 const protoLoader = require('@grpc/proto-loader');
 
-// Текущая директория: FRONTEND
+// Текущая директория: desktop-client
 console.log('__dirname:', __dirname);
 
 // Пробуем относительный путь
