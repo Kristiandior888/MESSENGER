@@ -1,21 +1,18 @@
-// main.cjs
-const { app, BrowserWindow, Menu, shell } = require('electron');
+const { app, BrowserWindow, Menu } = require('electron');
 const path = require('path');
+const { registerIpcHandlers } = require('./src/main/ipcHandlers.js');
 
-// Глобальный перехват отменённых gRPC-операций,
-// чтобы они не валились в консоль как uncaughtException
 process.on('uncaughtException', (error) => {
     const msg = String(error?.message || '');
     if (msg.includes('CANCELLED') || msg.includes('Cancelled on client')) {
-        console.warn('Игнорируем отменённую gRPC-операцию:', msg);
         return;
     }
     console.error('Критическая ошибка:', error);
 });
 
 if (process.env.PORTABLE_EXECUTABLE_DIR) {
-  const userDataPath = path.join(process.env.PORTABLE_EXECUTABLE_DIR, 'user-data');
-  app.setPath('userData', userDataPath);
+    const userDataPath = path.join(process.env.PORTABLE_EXECUTABLE_DIR, 'user-data');
+    app.setPath('userData', userDataPath);
 }
 
 function createWindow() {
@@ -25,7 +22,7 @@ function createWindow() {
         webPreferences: {
             nodeIntegration: true,
             contextIsolation: false,
-            preload: path.join(__dirname, 'preload.cjs')
+            // preload удален, так как он больше не нужен
         }
     });
 
@@ -34,7 +31,11 @@ function createWindow() {
 }
 
 Menu.setApplicationMenu(null);
-app.whenReady().then(createWindow);
+
+app.whenReady().then(() => {
+    registerIpcHandlers(); // Регистрируем IPC-обработчики для нейросети
+    createWindow();
+});
 
 app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') {

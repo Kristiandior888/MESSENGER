@@ -5,6 +5,9 @@ import { initGrpc, getCurrentChat } from './chat-core.js';
 import { attachedFiles, clearAttachedFiles } from './chat-files.js';
 import { showErrorMessage } from './chat-ui.js';
 
+// Подключаем Electron IPC напрямую (так как nodeIntegration: true)
+const { ipcRenderer } = require('electron');
+
 let isSending = false;
 let isInitialized = false;
 let pendingMessages = new Map();
@@ -24,17 +27,17 @@ async function uploadAttachedFilesToServer(service, filesToSend) {
 
     for (const fileEntry of filesToSend) {
         if (!fileEntry.file) {
-            console.warn('⚠️ Нет оригинального File-объекта для', fileEntry.name, '— пропускаем');
+            console.warn('Нет оригинального File-объекта для', fileEntry.name, '— пропускаем');
             continue;
         }
 
         try {
-            console.log(`📤 Загрузка файла на сервер: ${fileEntry.name}`);
+            console.log(` Загрузка файла на сервер: ${fileEntry.name}`);
             const serverFileId = await service.uploadFile(fileEntry.file);
             serverFileIds.push(serverFileId);
-            console.log(`✅ Файл загружен: ${fileEntry.name} → ${serverFileId}`);
+            console.log(` Файл загружен: ${fileEntry.name} → ${serverFileId}`);
         } catch (error) {
-            console.error(`❌ Не удалось загрузить файл ${fileEntry.name}:`, error);
+            console.error(` Не удалось загрузить файл ${fileEntry.name}:`, error);
             throw new Error(`Не удалось загрузить файл ${fileEntry.name} на сервер`);
         }
     }
@@ -54,45 +57,58 @@ function resolveMessageType(text, files) {
 }
 
 export async function sendMessage() {
-    if (isSending) {
-        console.log('Сообщение уже отправляется...');
-        return;
-    }
+    if (isSending) return;
 
     const messageField = document.getElementById('message-field');
-    if (!messageField) {
-        console.error('Поле ввода не найдено');
-        return;
-    }
+    if (!messageField) return;
 
     const text = messageField.value.trim();
     const hasFiles = attachedFiles.length > 0;
 
-    if (!text && !hasFiles) {
-        console.log('Нет текста и файлов для отправки');
-        return;
+    if (!text && !hasFiles) return;
+
+    // 1. ПРОВЕРКА НА СТОП-СЛОВА
+    if (text) {
+        try {
+            const checkResult = await ipcRenderer.invoke('ai:check-message', text);
+
+            if (!checkResult.isClean) {
+                const wantRewrite = confirm(
+                    `В сообщении найдены нежелательные слова: ${checkResult.violations.join(', ')}.\n\nПереформулировать сообщение в корпоративном стиле?`
+                );
+
+                if (wantRewrite) {
+                    messageField.disabled = true;
+                    messageField.placeholder = "Нейросеть переформулирует текст, подождите...";
+
+                    const rewriteResult = await ipcRenderer.invoke('ai:rewrite-message', { text, reason: 'on-send' });
+
+                    messageField.value = rewriteResult.suggested;
+                    messageField.disabled = false;
+                    messageField.placeholder = "Написать сообщение...";
+                    autoResizeTextarea(messageField);
+                    messageField.focus();
+                    return; // Останавливаем отправку!
+                }
+            }
+        } catch (e) {
+            console.warn('Ошибка проверки слов:', e);
+        }
     }
 
+    // 2. ОТПРАВКА 
     const chatId = getCurrentChat();
     if (!chatId) {
         alert('Сначала выберите чат');
         return;
     }
 
-    const messagesDiv = document.getElementById('messages');
-    if (!messagesDiv) {
-        console.error('Контейнер сообщений не найден');
-        return;
-    }
-
     isSending = true;
-
     const filesToSend = [...attachedFiles];
     clearAttachedFiles();
-
     const tempId = `temp_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
-    pendingMessages.set(tempId, { text, files: filesToSend, chatId });
 
+    pendingMessages.set(tempId, { text, files: filesToSend, chatId });
     addMessage(text, 'sent', true, 'sending', filesToSend, tempId);
 
     messageField.value = '';
@@ -100,23 +116,15 @@ export async function sendMessage() {
 
     try {
         const { service } = await initGrpc();
-
         let serverFileIds = [];
         if (hasFiles) {
-            console.log(`📦 Загрузка ${filesToSend.length} файл(а/ов) на сервер...`);
             serverFileIds = await uploadAttachedFilesToServer(service, filesToSend);
-            console.log('📦 Server file IDs:', serverFileIds);
         }
-
         const msgType = resolveMessageType(text, filesToSend);
-
-        console.log('Отправка сообщения на сервер:', text, 'fileIds:', serverFileIds);
         const response = await service.sendMessage(chatId, text, msgType, serverFileIds);
-        console.log('Ответ сервера:', response);
 
         if (response.success && response.message) {
             const realMessageId = response.message.id;
-
             const tempMessage = document.querySelector(`.message[data-message-id="${tempId}"]`);
             if (tempMessage) tempMessage.remove();
 
@@ -127,31 +135,19 @@ export async function sendMessage() {
                 const statusSpan = existingMessage.querySelector('.message-status');
                 if (statusSpan) statusSpan.className = 'message-status sent';
             }
-
             pendingMessages.delete(tempId);
         } else {
             updateTempMessageStatus(tempId, 'error');
             showErrorMessage('Не удалось отправить сообщение');
-
-            if (!hasFiles) {
-                messageField.value = text;
-                autoResizeTextarea(messageField);
-            }
+            if (!hasFiles) { messageField.value = text; autoResizeTextarea(messageField); }
         }
-
     } catch (error) {
         console.error('Ошибка отправки:', error);
-
         updateTempMessageStatus(tempId, 'error');
         showErrorMessage(error.message || 'Не удалось отправить сообщение');
-
-        if (!hasFiles) {
-            messageField.value = text;
-            autoResizeTextarea(messageField);
-        }
+        if (!hasFiles) { messageField.value = text; autoResizeTextarea(messageField); }
     } finally {
         isSending = false;
-
         setTimeout(() => {
             pendingMessages.forEach((_, id) => {
                 const el = document.querySelector(`.message[data-message-id="${id}"]`);
@@ -173,21 +169,20 @@ function updateTempMessageStatus(tempId, newStatus) {
 }
 
 export function setupMessageSending() {
-    if (isInitialized) {
-        console.log('setupMessageSending уже был вызван, пропускаем');
-        return;
-    }
 
     console.log('🔧 Настройка отправки сообщений');
 
     const sendBtn = document.getElementById('send-btn');
+    const rewriteBtn = document.getElementById('rewrite-btn');
     let messageField = document.getElementById('message-field');
 
-    if (!sendBtn || !messageField) {
-        console.error('Кнопка отправки или поле ввода не найдены');
-        return;
-    }
+    console.log('🔍 Кнопка Отправить найдена?', !!sendBtn);
+    console.log('🔍 Кнопка Переформулировать найдена?', !!rewriteBtn);
+    console.log('🔍 Поле ввода найдено?', !!messageField);
 
+    if (!sendBtn || !messageField) return;
+
+    // Клонируем элементы, чтобы сбросить старые слушатели
     const newSendBtn = sendBtn.cloneNode(true);
     sendBtn.parentNode.replaceChild(newSendBtn, sendBtn);
 
@@ -212,8 +207,47 @@ export function setupMessageSending() {
         sendMessage();
     });
 
-    setTimeout(() => autoResizeTextarea(messageField), 0);
+    // Обработчик кнопки "Переформулировать"
+    if (rewriteBtn) {
+        const newRewriteBtn = rewriteBtn.cloneNode(true);
+        rewriteBtn.parentNode.replaceChild(newRewriteBtn, rewriteBtn);
 
-    isInitialized = true;
-    console.log('✅ Отправка сообщений настроена');
+        newRewriteBtn.addEventListener('click', async (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+
+            console.log('✨ Кнопка переформулировать нажата!');
+
+            const text = messageField.value.trim();
+            if (!text) {
+                alert('Сначала напишите текст для переформулировки');
+                return;
+            }
+
+            const originalContent = newRewriteBtn.innerHTML;
+            newRewriteBtn.innerHTML = '⏳';
+            newRewriteBtn.disabled = true;
+
+            try {
+                console.log('📡 Отправляем запрос в Main-процесс...');
+                const result = await ipcRenderer.invoke('ai:rewrite-message', { text, reason: 'manual' });
+
+                console.log('✅ Ответ от нейросети:', result);
+                messageField.value = result.suggested;
+                autoResizeTextarea(messageField);
+                messageField.focus();
+            } catch (err) {
+                console.error('❌ Ошибка при переформулировке:', err);
+                alert('Ошибка при переформулировке. Проверьте, запущен ли Python-сервис.');
+            } finally {
+                newRewriteBtn.innerHTML = originalContent;
+                newRewriteBtn.disabled = false;
+            }
+        });
+    } else {
+        console.error('❌ Кнопка #rewrite-btn не найдена в DOM!');
+    }
+
+    setTimeout(() => autoResizeTextarea(messageField), 0);
+    console.log('✅ Отправка сообщений и нейросеть настроены');
 }
