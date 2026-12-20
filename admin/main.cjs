@@ -18,7 +18,7 @@ function createWindow() {
             contextIsolation: false
         },
         icon: path.join(__dirname, 'assets', 'icon.ico'),
-        title: 'Собор - Админ-панель',
+        title: 'Nexus - Админ-панель',
         backgroundColor: '#1a1e24',
         show: false
     });

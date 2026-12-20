@@ -1,0 +1,65 @@
+<!-- pages/chat.html -->
+<div class="chat-container">
+    <div class="sidebar">
+        <div class="user-info">
+            <div class="avatar-wrapper" id="avatar-wrapper" style="cursor: pointer;">
+                <img src="images/default-avatar.png" alt="avatar" class="avatar" id="chat-avatar">
+            </div>
+            <span id="user-email"></span>
+        </div>
+
+        <!-- ПОИСК ПО СООБЩЕНИЯМ -->
+        <div class="search-section">
+            <div class="search-input-wrapper">
+                <input type="text" id="search-input" placeholder="Поиск по сообщениям...">
+                <button id="search-btn" class="search-btn">🔍</button>
+            </div>
+        </div>
+
+        <!-- ПАНЕЛЬ РЕЗУЛЬТАТОВ ПОИСКА -->
+        <div class="search-results-panel" id="search-results-panel" style="display: none;">
+            <div class="search-results-header">
+                <span id="search-results-title">Результаты поиска</span>
+                <button id="close-search-results" class="close-search-btn">✕</button>
+            </div>
+            <div class="search-results-list" id="search-results-list">
+            </div>
+        </div>
+
+        <!-- СПИСОК ЧАТОВ -->
+        <div class="chats-list" id="chats-list">
+        </div>
+    </div>
+
+    <div class="chat-area">
+        <div class="messages" id="messages">
+        </div>
+        
+        <div class="message-input">
+            <button id="attach-btn" class="attach-btn" title="Прикрепить файл">
+                <span>📎</span>
+            </button>
+            <input type="file" id="file-upload" style="display: none;" multiple>
+            
+            <textarea id="message-field" placeholder="Написать сообщение..." rows="1"></textarea>
+
+            <button id="emoji-btn" class="emoji-btn" title="Эмодзи">
+                <span>😊</span>
+            </button>
+    
+            <div id="emoji-panel" class="emoji-panel" style="display: none;">
+                <div class="emoji-categories">
+                    <button class="emoji-category active" data-category="recent" title="Недавние">🕒</button>
+                    <button class="emoji-category" data-category="smileys" title="Смайлики">😊</button>
+                    <button class="emoji-category" data-category="people" title="Люди">👋</button>
+                    <button class="emoji-category" data-category="animals" title="Животные">🐻</button>
+                    <button class="emoji-category" data-category="food" title="Еда">🍔</button>
+                    <button class="emoji-category" data-category="symbols" title="Символы">❤️</button>
+                </div>
+                <div class="emoji-container" id="emoji-container"></div>
+            </div>
+            <button id="send-btn">Отправить</button>
+        </div>
+    </div>
+</div>
+

@@ -1,0 +1,22 @@
+{
+  "name": "nexus-corp-messenger",
+  "version": "1.0.0",
+  "description": "Визуальная оболочка для корпоративного мессенджера nexus",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "build": "electron-packager . SoborMessenger --platform=win32 --arch=x64 --out=release --overwrite --icon=icon/icon.ico"
+  },
+  "devDependencies": {
+    "electron": "^40.4.1",
+    "electron-packager": "^17.1.2"
+  },
+  "dependencies": {
+    "@grpc/grpc-js": "^1.14.3",
+    "@grpc/proto-loader": "^0.8.0",
+    "google-protobuf": "^4.0.2"
+  }
+} 
+
+
+
