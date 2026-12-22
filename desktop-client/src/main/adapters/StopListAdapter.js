@@ -1,5 +1,8 @@
-class StopListAdapter {
+const { StopListRepositoryPort } = require('../../domain/ports/StopListRepositoryPort.js');
+
+class StopListAdapter extends StopListRepositoryPort {
     constructor() {
+        super();
         this.stopWords = ['дурак', 'идиот', 'бред', 'тупой', 'заткнись', 'дурацкий'];
     }
 

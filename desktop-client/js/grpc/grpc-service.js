@@ -1,14 +1,18 @@
 // js/grpc/grpc-service.js
 import client from './grpc-client.js';
-import { state } from '../app.js';
-
-const Metadata = window.grpc?.Metadata || (client && client.Metadata);
+import { state as appState } from '../app.js';
 
 class GrpcService {
-    constructor() {
-        this.client = client;
-        this.stream = null;
-        this.onMessageCallback = null;
+    constructor({
+        client: grpcClient = client,
+        state = appState,
+        Metadata: MetadataClass = globalThis.window?.grpc?.Metadata || (grpcClient && grpcClient.Metadata),
+        storage = globalThis.localStorage
+    } = {}) {
+        this.client = grpcClient;
+        this.state = state;
+        this.Metadata = MetadataClass;
+        this.storage = storage;
     }
 
     // Метод для обновления адреса сервера
@@ -18,19 +22,10 @@ class GrpcService {
             console.log('✅ Адрес сервера обновлен в сервисе:', ipAddress);
             
             // Сохраняем в localStorage
-            if (typeof localStorage !== 'undefined') {
-                localStorage.setItem('serverIp', ipAddress);
+            if (this.storage) {
+                this.storage.setItem('serverIp', ipAddress);
             }
             
-            // Перезапускаем стрим если он был активен
-            if (this.stream) {
-                this.stopGlobalStream();
-                if (this.onMessageCallback) {
-                    setTimeout(() => {
-                        this.startGlobalStream(this.onMessageCallback);
-                    }, 1000);
-                }
-            }
             return true;
         }
         return false;
@@ -38,9 +33,9 @@ class GrpcService {
 
     #call(method, request, skipAuth = false) {
         return new Promise((resolve, reject) => {
-            const metadata = new Metadata();
-            if (!skipAuth && state.token) {
-                metadata.add('authorization', `Bearer ${state.token}`);
+            const metadata = new this.Metadata();
+            if (!skipAuth && this.state.token) {
+                metadata.add('authorization', `Bearer ${this.state.token}`);
             }
 
             if (typeof this.client[method] !== 'function') {
@@ -101,20 +96,19 @@ class GrpcService {
     }
 
     async sendMessage(chatId, text, type = 'TEXT', fileIds = []) {
-    if (!state.currentUser) {
-        throw new Error('Пользователь не авторизован');
+        if (!this.state.currentUser) {
+            throw new Error('Пользователь не авторизован');
+        }
+
+        const fileId = fileIds.length > 0 ? fileIds[0] : '';
+
+        return this.#call('SendMessage', {
+            chatid: chatId,
+            type,
+            text,
+            file_id: fileId
+        });
     }
-
-    const fileId = fileIds.length > 0 ? fileIds[0] : '';
-    
-    return this.#call('SendMessage', {
-        chatid: chatId,
-        type: type,          // теперь 'TEXT' | 'FILE' | 'IMAGE'
-        text: text,
-        file_id: fileId,
-    });
-}
-
     // Users
     async getUser(userId) {
         return this.#call('GetUser', { id: userId });
@@ -129,9 +123,9 @@ class GrpcService {
      */
     uploadFile(file) {
         return new Promise((resolve, reject) => {
-            const metadata = new Metadata();
-            if (state.token) {
-                metadata.add('authorization', `Bearer ${state.token}`);
+            const metadata = new this.Metadata();
+            if (this.state.token) {
+                metadata.add('authorization', `Bearer ${this.state.token}`);
             }
 
             if (typeof this.client.UploadFile !== 'function') {
@@ -197,103 +191,6 @@ class GrpcService {
         return fileIds;
     }
 
-    // Stream
-    startGlobalStream(onMessage) {
-        this.onMessageCallback = onMessage;
-        
-        if (this.stream) {
-            console.log('⚠️ Глобальный стрим уже существует');
-            return this.stream;
-        }
-
-        const metadata = new Metadata();
-        if (state.token) {
-            metadata.add('authorization', `Bearer ${state.token}`);
-        }
-
-        const chatIds = state.chats?.map(chat => chat.id).filter(id => !id.startsWith('temp_')) || [];
-        
-        if (chatIds.length === 0) {
-            console.log('Нет чатов для стрима, откладываем запуск');
-            setTimeout(() => {
-                if (state.chats?.length > 0) {
-                    this.startGlobalStream(onMessage);
-                }
-            }, 2000);
-            return null;
-        }
-        
-        console.log(`Запуск глобального стрима для чатов:`, chatIds);
-        
-        try {
-            if (typeof this.client.StreamMessages !== 'function') {
-                console.warn('⚠️ Метод StreamMessages не реализован на сервере');
-                return null;
-            }
-            
-            this.stream = this.client.StreamMessages({ chatids: chatIds }, metadata);
-            
-            this.stream.on('data', (message) => {
-                console.log(`📨 Новое сообщение в чате ${message.chatid}:`, message);
-                if (this.onMessageCallback) {
-                    this.onMessageCallback(message);
-                }
-            });
-            
-            this.stream.on('error', (error) => {
-                if (error.code === 1) {
-                    console.log(`Глобальный стрим был остановлен`);
-                    this.stream = null;
-                    return;
-                }
-                console.error(`Ошибка глобального стрима:`, error);
-                setTimeout(() => {
-                    console.log(`Переподключение глобального стрима...`);
-                    this.startGlobalStream(this.onMessageCallback);
-                }, 5000);
-            });
-            
-            this.stream.on('end', () => {
-                console.log(`Глобальный стрим завершен сервером`);
-                this.stream = null;
-                setTimeout(() => {
-                    if (state.chats?.length > 0) {
-                        console.log(`Переподключение глобального стрима...`);
-                        this.startGlobalStream(this.onMessageCallback);
-                    }
-                }, 3000);
-            });
-            
-            return this.stream;
-            
-        } catch (error) {
-            console.error(`Ошибка создания глобального стрима:`, error);
-            this.stream = null;
-            throw error;
-        }
-    }
-
-    stopGlobalStream() {
-        if (this.stream) {
-            console.log(`Остановка глобального стрима`);
-            this.stream.removeAllListeners();
-            this.stream.cancel();
-            this.stream = null;
-            this.onMessageCallback = null;
-        }
-    }
-
-    startMessageStream(chatId, onMessage, onError, onEnd) {
-        return this.startGlobalStream(onMessage);
-    }
-
-    stopMessageStream(chatId) {
-        console.log(`stopMessageStream вызван для ${chatId}`);
-    }
-
-    stopAllStreams() {
-        this.stopGlobalStream();
-    }
 }
 
 const grpcService = new GrpcService();
@@ -303,4 +200,5 @@ console.log('🔍 Доступные методы gRPC клиента:',
         .filter(key => typeof grpcService.client[key] === 'function')
 );
 
+export { GrpcService, grpcService };
 export default grpcService;

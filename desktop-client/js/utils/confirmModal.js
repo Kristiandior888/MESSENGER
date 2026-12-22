@@ -4,12 +4,23 @@
 
 const STYLE_ID = 'confirm-modal-styles';
 
-function injectStyles() {
-    if (document.getElementById(STYLE_ID)) return;
+class ConfirmModalService {
+    constructor({
+        document = globalThis.document,
+        requestAnimationFrame: scheduleFrame = callback => globalThis.requestAnimationFrame(callback),
+        setTimeout: schedule = globalThis.setTimeout.bind(globalThis)
+    } = {}) {
+        this.document = document;
+        this.requestAnimationFrame = scheduleFrame;
+        this.setTimeout = schedule;
+    }
 
-    const style = document.createElement('style');
-    style.id = STYLE_ID;
-    style.textContent = `
+    injectStyles() {
+        if (this.document.getElementById(STYLE_ID)) return;
+
+        const style = this.document.createElement('style');
+        style.id = STYLE_ID;
+        style.textContent = `
         .confirm-modal-overlay {
             position: fixed;
             inset: 0;
@@ -112,31 +123,31 @@ function injectStyles() {
             filter: brightness(1.05);
             box-shadow: 0 8px 20px rgba(139, 108, 255, 0.45);
         }
-    `;
-    document.head.appendChild(style);
-}
+        `;
+        this.document.head.appendChild(style);
+    }
 
-/**
- * Показывает стилизованное модальное окно подтверждения.
- * Возвращает Promise<boolean>: true — пользователь нажал "ОК", false — отмена.
- */
-export function showConfirmModal({
-    title = 'Подтверждение',
-    message = '',
-    confirmText = 'ОК',
-    cancelText = 'Отмена',
-    icon = '✍️'
-} = {}) {
-    injectStyles();
+    /**
+     * Показывает стилизованное модальное окно подтверждения.
+     * Возвращает Promise<boolean>: true — пользователь нажал "ОК", false — отмена.
+     */
+    show({
+        title = 'Подтверждение',
+        message = '',
+        confirmText = 'ОК',
+        cancelText = 'Отмена',
+        icon = '✍️'
+    } = {}) {
+        this.injectStyles();
 
-    return new Promise((resolve) => {
-        const existing = document.getElementById('custom-confirm-modal');
-        if (existing) existing.remove();
+        return new Promise(resolve => {
+            const existing = this.document.getElementById('custom-confirm-modal');
+            if (existing) existing.remove();
 
-        const overlay = document.createElement('div');
-        overlay.id = 'custom-confirm-modal';
-        overlay.className = 'confirm-modal-overlay';
-        overlay.innerHTML = `
+            const overlay = this.document.createElement('div');
+            overlay.id = 'custom-confirm-modal';
+            overlay.className = 'confirm-modal-overlay';
+            overlay.innerHTML = `
             <div class="confirm-modal-box" role="dialog" aria-modal="true">
                 <div class="confirm-modal-header">
                     <div class="confirm-modal-icon">${icon}</div>
@@ -148,45 +159,46 @@ export function showConfirmModal({
                     <button class="confirm-modal-btn confirm-modal-btn-ok"></button>
                 </div>
             </div>
-        `;
+            `;
 
-        // Заполняем тексты через textContent (безопасно от HTML-инъекций)
-        overlay.querySelector('.confirm-modal-title').textContent = title;
-        overlay.querySelector('.confirm-modal-message').textContent = message;
-        overlay.querySelector('.confirm-modal-btn-cancel').textContent = cancelText;
-        overlay.querySelector('.confirm-modal-btn-ok').textContent = confirmText;
+            overlay.querySelector('.confirm-modal-title').textContent = title;
+            overlay.querySelector('.confirm-modal-message').textContent = message;
+            overlay.querySelector('.confirm-modal-btn-cancel').textContent = cancelText;
+            overlay.querySelector('.confirm-modal-btn-ok').textContent = confirmText;
 
-        document.body.appendChild(overlay);
+            this.document.body.appendChild(overlay);
 
-        // Анимация появления
-        requestAnimationFrame(() => {
-            overlay.classList.add('confirm-modal-visible');
+            this.requestAnimationFrame(() => {
+                overlay.classList.add('confirm-modal-visible');
+            });
+
+            let closed = false;
+            const close = result => {
+                if (closed) return;
+                closed = true;
+                overlay.classList.remove('confirm-modal-visible');
+                this.document.removeEventListener('keydown', onKey);
+                this.setTimeout(() => {
+                    overlay.remove();
+                    resolve(result);
+                }, 180);
+            };
+
+            const onKey = event => {
+                if (event.key === 'Escape') close(false);
+                if (event.key === 'Enter') close(true);
+            };
+
+            overlay.querySelector('.confirm-modal-btn-ok').addEventListener('click', () => close(true));
+            overlay.querySelector('.confirm-modal-btn-cancel').addEventListener('click', () => close(false));
+            overlay.addEventListener('click', event => {
+                if (event.target === overlay) close(false);
+            });
+            this.document.addEventListener('keydown', onKey);
         });
-
-        let closed = false;
-        const close = (result) => {
-            if (closed) return;
-            closed = true;
-            overlay.classList.remove('confirm-modal-visible');
-            document.removeEventListener('keydown', onKey);
-            setTimeout(() => {
-                overlay.remove();
-                resolve(result);
-            }, 180);
-        };
-
-        const onKey = (e) => {
-            if (e.key === 'Escape') close(false);
-            if (e.key === 'Enter') close(true);
-        };
-
-        overlay.querySelector('.confirm-modal-btn-ok').addEventListener('click', () => close(true));
-        overlay.querySelector('.confirm-modal-btn-cancel').addEventListener('click', () => close(false));
-        overlay.addEventListener('click', (e) => {
-            if (e.target === overlay) close(false);
-        });
-        document.addEventListener('keydown', onKey);
-    });
+    }
 }
 
-export default showConfirmModal;
+const confirmModalService = new ConfirmModalService();
+
+export { ConfirmModalService, confirmModalService };

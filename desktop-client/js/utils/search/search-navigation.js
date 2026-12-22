@@ -1,108 +1,124 @@
-// js/utils/search/search-navigation.js
 import { state } from '../../app.js';
-import { searchState, resetSearchState } from './search-state.js';
-import { renderSearchResults } from './search-render.js';
+import { searchState } from './search-state.js';
+import { searchResultsRenderer } from './search-render.js';
 
-/**
- * Подсветить сообщения, найденные в поиске, в самом чате.
- */
-export function highlightSearchResults() {
-    document.querySelectorAll('.message.highlight, .message.current-result')
-        .forEach(el => el.classList.remove('highlight', 'current-result'));
+class SearchNavigationController {
+    constructor({
+        state: appState = state,
+        searchState: currentSearchState = searchState,
+        document = globalThis.document,
+        renderSearchResults: render = (...args) => searchResultsRenderer.render(...args),
+        loadMessagesFromServer: loadMessages = async chatId => {
+            const { messageStreamController } = await import('../../handlers/chat/chat-messages.js');
+            return messageStreamController.loadMessagesFromServer(chatId);
+        },
+        setTimeout: schedule = globalThis.setTimeout.bind(globalThis)
+    } = {}) {
+        this.state = appState;
+        this.searchState = currentSearchState;
+        this.document = document;
+        this.renderSearchResults = render;
+        this.loadMessagesFromServer = loadMessages;
+        this.setTimeout = schedule;
+    }
 
-    if (searchState.results.length === 0) return;
+    highlightSearchResults() {
+        this.document.querySelectorAll('.message.highlight, .message.current-result')
+            .forEach(element => element.classList.remove('highlight', 'current-result'));
 
-    searchState.results.forEach((result, idx) => {
-        const el = document.querySelector(`.message[data-message-id="${result.message.id}"]`);
-        if (!el) return;
+        if (this.searchState.results.length === 0) return;
 
-        el.classList.add('highlight');
-        if (idx === searchState.currentIndex) {
-            el.classList.add('current-result');
+        this.searchState.results.forEach((result, index) => {
+            const element = this.document.querySelector(
+                `.message[data-message-id="${result.message.id}"]`
+            );
+            if (!element) return;
+
+            element.classList.add('highlight');
+            if (index === this.searchState.currentIndex) {
+                element.classList.add('current-result');
+            }
+        });
+
+        this.scrollToCurrentResult();
+    }
+
+    scrollToCurrentResult() {
+        if (
+            this.searchState.currentIndex < 0 ||
+            this.searchState.currentIndex >= this.searchState.results.length
+        ) {
+            return;
         }
-    });
 
-    scrollToCurrentResult();
-}
-
-/**
- * Скроллит к текущему результату.
- */
-function scrollToCurrentResult() {
-    if (searchState.currentIndex < 0 || searchState.currentIndex >= searchState.results.length) return;
-
-    const result = searchState.results[searchState.currentIndex];
-    const el = document.querySelector(`.message[data-message-id="${result.message.id}"]`);
-    if (el) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
-}
-
-/**
- * Скроллит к сообщению в чате и подсвечивает его.
- * Если сообщения нет в DOM — подгружает историю и повторяет попытку.
- */
-export async function scrollToResultInChat(msg) {
-    let el = document.querySelector(`.message[data-message-id="${msg.id}"]`);
-
-    if (!el) {
-        try {
-            const { loadMessagesFromServer } = await import('../../handlers/chat/chat-messages.js');
-            await loadMessagesFromServer(state.currentChat);
-            el = document.querySelector(`.message[data-message-id="${msg.id}"]`);
-        } catch (e) {
-            console.warn('Не удалось подгрузить сообщение:', e);
+        const result = this.searchState.results[this.searchState.currentIndex];
+        const element = this.document.querySelector(
+            `.message[data-message-id="${result.message.id}"]`
+        );
+        if (element) {
+            element.scrollIntoView({ behavior: 'smooth', block: 'center' });
         }
     }
 
-    if (!el) {
-        console.warn('Сообщение не найдено в DOM:', msg.id);
-        return;
+    async scrollToResultInChat(message) {
+        let element = this.document.querySelector(`.message[data-message-id="${message.id}"]`);
+
+        if (!element) {
+            try {
+                await this.loadMessagesFromServer(this.state.currentChat);
+                element = this.document.querySelector(`.message[data-message-id="${message.id}"]`);
+            } catch (error) {
+                console.warn('Не удалось подгрузить сообщение:', error);
+            }
+        }
+
+        if (!element) {
+            console.warn('Сообщение не найдено в DOM:', message.id);
+            return;
+        }
+
+        element.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        element.classList.add('highlight-flash');
+        this.setTimeout(() => element.classList.remove('highlight-flash'), 1500);
     }
 
-    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    el.classList.add('highlight-flash');
-    setTimeout(() => el.classList.remove('highlight-flash'), 1500);
+    nextResult() {
+        if (this.searchState.results.length === 0) return false;
+        this.searchState.currentIndex =
+            (this.searchState.currentIndex + 1) % this.searchState.results.length;
+        this.highlightSearchResults();
+        this.renderSearchResults();
+        this.scrollToCurrentResult();
+        return true;
+    }
+
+    prevResult() {
+        if (this.searchState.results.length === 0) return false;
+        this.searchState.currentIndex =
+            (this.searchState.currentIndex - 1 + this.searchState.results.length) %
+            this.searchState.results.length;
+        this.highlightSearchResults();
+        this.renderSearchResults();
+        this.scrollToCurrentResult();
+        return true;
+    }
+
+    clearSearch() {
+        this.searchState.reset();
+        this.document.querySelectorAll(
+            '.message.highlight, .message.current-result, .message.highlight-flash'
+        ).forEach(element => element.classList.remove('highlight', 'current-result', 'highlight-flash'));
+
+        const panel = this.document.getElementById('search-results-panel');
+        const chatsList = this.document.getElementById('chats-list');
+        if (panel) panel.style.display = 'none';
+        if (chatsList) chatsList.style.display = 'block';
+
+        const searchInput = this.document.getElementById('search-input');
+        if (searchInput) searchInput.value = '';
+    }
 }
 
-// ============================================================
-//  НАВИГАЦИЯ
-// ============================================================
+const searchNavigationController = new SearchNavigationController();
 
-export function nextResult() {
-    if (searchState.results.length === 0) return false;
-    searchState.currentIndex = (searchState.currentIndex + 1) % searchState.results.length;
-    highlightSearchResults();
-    renderSearchResults();
-    scrollToCurrentResult();
-    return true;
-}
-
-export function prevResult() {
-    if (searchState.results.length === 0) return false;
-    searchState.currentIndex = (searchState.currentIndex - 1 + searchState.results.length) % searchState.results.length;
-    highlightSearchResults();
-    renderSearchResults();
-    scrollToCurrentResult();
-    return true;
-}
-
-// ============================================================
-//  СБРОС
-// ============================================================
-
-export function clearSearch() {
-    resetSearchState();
-
-    document.querySelectorAll('.message.highlight, .message.current-result, .message.highlight-flash')
-        .forEach(el => el.classList.remove('highlight', 'current-result', 'highlight-flash'));
-
-    const panel = document.getElementById('search-results-panel');
-    const chatsList = document.getElementById('chats-list');
-
-    if (panel) panel.style.display = 'none';
-    if (chatsList) chatsList.style.display = 'block';
-
-    const searchInput = document.getElementById('search-input');
-    if (searchInput) searchInput.value = '';
-}
+export { SearchNavigationController, searchNavigationController };

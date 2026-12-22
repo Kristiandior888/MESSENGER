@@ -1,430 +1,385 @@
-// js/handlers/groups/create-group.js
 import { state } from '../../app.js';
-import { initGrpc, loadChatsFromServer } from '../chat/chat-core.js';
+import { grpcServiceProvider } from '../chat/grpc-init.js';
+import { chatListService } from '../chat/chat-list.js';
 import { escapeHtml } from '../../utils/domUtils.js';
-import { showErrorMessage } from '../chat/chat-ui.js';
+import { getDisplayableAvatarUrl } from '../../utils/avatarUtils.js';
+import { notificationService } from '../../utils/notificationUtils.js';
 
-// Состояние для создания группы
-let selectedContacts = [];
-let allContacts = [];
-
-/**
- * Показать модальное окно создания группы
- */
-export function showCreateGroupModal() {
-    console.log('🔨 showCreateGroupModal вызвана');
-
-    const existingModal = document.getElementById('create-group-modal');
-    if (existingModal) existingModal.remove();
-
-    const modal = createModalElement();
-    document.body.appendChild(modal);
-
-    console.log('✅ Модальное окно добавлено в DOM');
-
-    setupGroupModalHandlers(modal);
-}
-
-/**
- * Создание модального окна через DOM API
- */
-function createModalElement() {
-    const overlay = document.createElement('div');
-    overlay.className = 'modal-overlay';
-    overlay.id = 'create-group-modal';
-
-    const container = document.createElement('div');
-    container.className = 'modal-container';
-
-    // Header
-    const header = document.createElement('div');
-    header.className = 'modal-header';
-
-    const title = document.createElement('h3');
-    title.textContent = 'Создать новую группу';
-
-    const closeBtn = document.createElement('button');
-    closeBtn.className = 'modal-close';
-    closeBtn.id = 'close-group-modal';
-    closeBtn.textContent = '✕';
-
-    header.appendChild(title);
-    header.appendChild(closeBtn);
-
-    // Body
-    const body = document.createElement('div');
-    body.className = 'modal-body';
-
-    // Название группы
-    const nameGroup = document.createElement('div');
-    nameGroup.className = 'form-group';
-
-    const nameLabel = document.createElement('label');
-    nameLabel.setAttribute('for', 'group-name');
-    nameLabel.textContent = 'Название группы';
-
-    const nameInput = document.createElement('input');
-    nameInput.type = 'text';
-    nameInput.id = 'group-name';
-    nameInput.className = 'form-input';
-    nameInput.placeholder = 'Например: Отдел разработки';
-    nameInput.autocomplete = 'off';
-
-    nameGroup.appendChild(nameLabel);
-    nameGroup.appendChild(nameInput);
-
-    // Участники
-    const participantsGroup = document.createElement('div');
-    participantsGroup.className = 'form-group';
-
-    const participantsLabel = document.createElement('label');
-    participantsLabel.textContent = 'Выберите участников (минимум 1)';
-
-    const searchDiv = document.createElement('div');
-    searchDiv.className = 'search-contacts';
-
-    const searchInput = document.createElement('input');
-    searchInput.type = 'text';
-    searchInput.id = 'contact-search';
-    searchInput.className = 'form-input';
-    searchInput.placeholder = 'Поиск по имени или email...';
-
-    searchDiv.appendChild(searchInput);
-
-    const contactsList = document.createElement('div');
-    contactsList.id = 'contacts-list';
-    contactsList.className = 'contacts-list';
-    contactsList.innerHTML = '<div class="no-contacts">Загрузка контактов...</div>';
-
-    const selectedDiv = document.createElement('div');
-    selectedDiv.className = 'selected-contacts';
-    selectedDiv.id = 'selected-contacts';
-
-    const selectedTitle = document.createElement('div');
-    selectedTitle.className = 'selected-title';
-    selectedTitle.innerHTML = 'Выбрано: <span id="selected-count">0</span>';
-
-    const selectedTags = document.createElement('div');
-    selectedTags.id = 'selected-tags';
-    selectedTags.className = 'selected-tags';
-    selectedTags.innerHTML = '<span class="selected-empty">Никто не выбран</span>';
-
-    selectedDiv.appendChild(selectedTitle);
-    selectedDiv.appendChild(selectedTags);
-
-    participantsGroup.appendChild(participantsLabel);
-    participantsGroup.appendChild(searchDiv);
-    participantsGroup.appendChild(contactsList);
-    participantsGroup.appendChild(selectedDiv);
-
-    body.appendChild(nameGroup);
-    body.appendChild(participantsGroup);
-
-    // Footer
-    const footer = document.createElement('div');
-    footer.className = 'modal-footer';
-
-    const cancelBtn = document.createElement('button');
-    cancelBtn.className = 'btn-secondary';
-    cancelBtn.id = 'cancel-group';
-    cancelBtn.textContent = 'Отмена';
-
-    const createBtn = document.createElement('button');
-    createBtn.className = 'btn-primary';
-    createBtn.id = 'create-group-submit';
-    createBtn.textContent = 'Создать группу';
-    createBtn.disabled = true;
-
-    footer.appendChild(cancelBtn);
-    footer.appendChild(createBtn);
-
-    container.appendChild(header);
-    container.appendChild(body);
-    container.appendChild(footer);
-    overlay.appendChild(container);
-
-    return overlay;
-}
-
-/**
- * Настройка обработчиков модального окна
- */
-function setupGroupModalHandlers(modal) {
-    console.log('🔧 setupGroupModalHandlers вызвана');
-
-    if (!modal) {
-        console.error('❌ Модальное окно не передано');
-        return;
+class GroupCreationController {
+    constructor({
+        state: appState = state,
+        document = globalThis.document,
+        grpcServiceProvider: grpcProvider = grpcServiceProvider,
+        chatListService: chats = chatListService,
+        escapeHtml: escape = escapeHtml,
+        notificationService: notifications = notificationService,
+        updateChatArea: updateChatUI = async () => {
+            const { chatUIController } = await import('../chat/chat-ui.js');
+            return chatUIController.updateChatAreaUI();
+        }
+    } = {}) {
+        this.state = appState;
+        this.document = document;
+        this.grpcServiceProvider = grpcProvider;
+        this.chatListService = chats;
+        this.escapeHtml = escape;
+        this.notificationService = notifications;
+        this.updateChatArea = updateChatUI;
+        this.selectedContacts = [];
+        this.allContacts = [];
     }
 
-    const closeBtn = document.getElementById('close-group-modal');
-    const cancelBtn = document.getElementById('cancel-group');
-    const createBtn = document.getElementById('create-group-submit');
-    const groupNameInput = document.getElementById('group-name');
-    const contactsList = document.getElementById('contacts-list');
-    const contactSearch = document.getElementById('contact-search');
-    const selectedTags = document.getElementById('selected-tags');
-    const selectedCount = document.getElementById('selected-count');
+    show() {
+        console.log('🔨 showCreateGroupModal вызвана');
 
-    if (!createBtn || !contactsList) {
-        console.error('❌ Ключевые элементы модалки не найдены');
-        return;
+        const existingModal = this.document.getElementById('create-group-modal');
+        if (existingModal) existingModal.remove();
+
+        const modal = this.createModalElement();
+        this.document.body.appendChild(modal);
+        console.log('✅ Модальное окно добавлено в DOM');
+        return this.setupModalHandlers(modal);
     }
 
-    selectedContacts = [];
-    allContacts = [];
+    createModalElement() {
+        const overlay = this.document.createElement('div');
+        overlay.className = 'modal-overlay';
+        overlay.id = 'create-group-modal';
 
-    loadContactsForGroup(contactsList);
+        const container = this.document.createElement('div');
+        container.className = 'modal-container';
 
-    if (contactSearch) {
-        contactSearch.addEventListener('input', (e) => {
-            filterContactsForGroup(e.target.value.toLowerCase(), contactsList);
+        const header = this.document.createElement('div');
+        header.className = 'modal-header';
+        const title = this.document.createElement('h3');
+        title.textContent = 'Создать новую группу';
+        const closeBtn = this.document.createElement('button');
+        closeBtn.className = 'modal-close';
+        closeBtn.id = 'close-group-modal';
+        closeBtn.textContent = '✕';
+        header.appendChild(title);
+        header.appendChild(closeBtn);
+
+        const body = this.document.createElement('div');
+        body.className = 'modal-body';
+        const nameGroup = this.document.createElement('div');
+        nameGroup.className = 'form-group';
+        const nameLabel = this.document.createElement('label');
+        nameLabel.setAttribute('for', 'group-name');
+        nameLabel.textContent = 'Название группы';
+        const nameInput = this.document.createElement('input');
+        nameInput.type = 'text';
+        nameInput.id = 'group-name';
+        nameInput.className = 'form-input';
+        nameInput.placeholder = 'Например: Отдел разработки';
+        nameInput.autocomplete = 'off';
+        nameGroup.appendChild(nameLabel);
+        nameGroup.appendChild(nameInput);
+
+        const participantsGroup = this.document.createElement('div');
+        participantsGroup.className = 'form-group';
+        const participantsLabel = this.document.createElement('label');
+        participantsLabel.textContent = 'Выберите участников (минимум 1)';
+        const searchDiv = this.document.createElement('div');
+        searchDiv.className = 'search-contacts';
+        const searchInput = this.document.createElement('input');
+        searchInput.type = 'text';
+        searchInput.id = 'contact-search';
+        searchInput.className = 'form-input';
+        searchInput.placeholder = 'Поиск по имени или email...';
+        searchDiv.appendChild(searchInput);
+
+        const contactsList = this.document.createElement('div');
+        contactsList.id = 'contacts-list';
+        contactsList.className = 'contacts-list';
+        contactsList.innerHTML = '<div class="no-contacts">Загрузка контактов...</div>';
+
+        const selectedDiv = this.document.createElement('div');
+        selectedDiv.className = 'selected-contacts';
+        selectedDiv.id = 'selected-contacts';
+        const selectedTitle = this.document.createElement('div');
+        selectedTitle.className = 'selected-title';
+        selectedTitle.innerHTML = 'Выбрано: <span id="selected-count">0</span>';
+        const selectedTags = this.document.createElement('div');
+        selectedTags.id = 'selected-tags';
+        selectedTags.className = 'selected-tags';
+        selectedTags.innerHTML = '<span class="selected-empty">Никто не выбран</span>';
+        selectedDiv.appendChild(selectedTitle);
+        selectedDiv.appendChild(selectedTags);
+
+        participantsGroup.appendChild(participantsLabel);
+        participantsGroup.appendChild(searchDiv);
+        participantsGroup.appendChild(contactsList);
+        participantsGroup.appendChild(selectedDiv);
+        body.appendChild(nameGroup);
+        body.appendChild(participantsGroup);
+
+        const footer = this.document.createElement('div');
+        footer.className = 'modal-footer';
+        const cancelBtn = this.document.createElement('button');
+        cancelBtn.className = 'btn-secondary';
+        cancelBtn.id = 'cancel-group';
+        cancelBtn.textContent = 'Отмена';
+        const createBtn = this.document.createElement('button');
+        createBtn.className = 'btn-primary';
+        createBtn.id = 'create-group-submit';
+        createBtn.textContent = 'Создать группу';
+        createBtn.disabled = true;
+        footer.appendChild(cancelBtn);
+        footer.appendChild(createBtn);
+
+        container.appendChild(header);
+        container.appendChild(body);
+        container.appendChild(footer);
+        overlay.appendChild(container);
+        return overlay;
+    }
+
+    async setupModalHandlers(modal) {
+        console.log('🔧 setupGroupModalHandlers вызвана');
+
+        if (!modal) {
+            console.error('❌ Модальное окно не передано');
+            return;
+        }
+
+        const closeBtn = this.document.getElementById('close-group-modal');
+        const cancelBtn = this.document.getElementById('cancel-group');
+        const createBtn = this.document.getElementById('create-group-submit');
+        const groupNameInput = this.document.getElementById('group-name');
+        const contactsList = this.document.getElementById('contacts-list');
+        const contactSearch = this.document.getElementById('contact-search');
+        const selectedTags = this.document.getElementById('selected-tags');
+        const selectedCount = this.document.getElementById('selected-count');
+
+        if (!createBtn || !contactsList) {
+            console.error('❌ Ключевые элементы модалки не найдены');
+            return;
+        }
+
+        this.selectedContacts = [];
+        this.allContacts = [];
+        this.loadContactsForGroup(contactsList);
+
+        if (contactSearch) {
+            contactSearch.addEventListener('input', event => {
+                this.filterContactsForGroup(event.target.value.toLowerCase(), contactsList);
+            });
+        }
+
+        const closeModal = () => {
+            console.log('🔚 Закрытие модального окна');
+            if (modal.parentNode) modal.remove();
+        };
+
+        if (closeBtn) closeBtn.addEventListener('click', closeModal);
+        if (cancelBtn) cancelBtn.addEventListener('click', closeModal);
+        modal.addEventListener('click', event => {
+            if (event.target === modal) closeModal();
         });
+
+        const validateForm = () => {
+            const nameValid = groupNameInput && groupNameInput.value.trim().length >= 3;
+            const contactsValid = this.selectedContacts.length >= 1;
+            createBtn.disabled = !(nameValid && contactsValid);
+        };
+
+        if (groupNameInput) {
+            groupNameInput.addEventListener('input', validateForm);
+        }
+
+        createBtn.addEventListener('click', async () => {
+            await this.createGroup(groupNameInput, createBtn, closeModal);
+        });
+
+        await this.updateSelectedTagsUI(selectedTags, selectedCount, validateForm);
+        console.log('✅ setupGroupModalHandlers завершена');
     }
 
-    const closeModalWindow = () => {
-        console.log('🔚 Закрытие модального окна');
-        if (modal && modal.parentNode) modal.remove();
-    };
-
-    if (closeBtn) closeBtn.addEventListener('click', closeModalWindow);
-    if (cancelBtn) cancelBtn.addEventListener('click', closeModalWindow);
-
-    modal.addEventListener('click', (e) => {
-        if (e.target === modal) closeModalWindow();
-    });
-
-    function validateForm() {
-        const nameValid = groupNameInput && groupNameInput.value.trim().length >= 3;
-        const contactsValid = selectedContacts.length >= 1;
-        if (createBtn) createBtn.disabled = !(nameValid && contactsValid);
-    }
-
-    if (groupNameInput) {
-        groupNameInput.addEventListener('input', validateForm);
-    }
-
-    createBtn.addEventListener('click', async () => {
+    async createGroup(groupNameInput, createBtn, closeModal) {
         const groupName = groupNameInput ? groupNameInput.value.trim() : '';
-
-        if (!groupName || selectedContacts.length === 0) return;
+        if (!groupName || this.selectedContacts.length === 0) return;
 
         createBtn.disabled = true;
         createBtn.textContent = 'Создание...';
 
         try {
-            const { service } = await initGrpc();
-
+            const { service } = await this.grpcServiceProvider.getService();
             console.log('📤 Создание группы:', {
                 name: groupName,
-                participants: selectedContacts
+                participants: this.selectedContacts
             });
 
-            const response = await service.createChat('GROUP', groupName, selectedContacts);
-
+            const response = await service.createChat('GROUP', groupName, this.selectedContacts);
             console.log('📨 Ответ сервера:', response);
 
-            if (response && response.chat) {
-                await loadChatsFromServer();
-
-                if (response.chat.id) {
-                    state.currentChat = response.chat.id;
-                }
-
-                closeModalWindow();
-
-                const { updateChatAreaUI } = await import('../chat/chat-ui.js');
-                await updateChatAreaUI();
-
-                console.log('✅ Группа успешно создана:', response.chat);
-            } else {
+            if (!response || !response.chat) {
                 throw new Error(response?.error || 'Не удалось создать группу');
             }
+
+            await this.chatListService.loadFromServer();
+            if (response.chat.id) {
+                this.state.currentChat = response.chat.id;
+            }
+
+            closeModal();
+            await this.updateChatArea();
+            console.log('✅ Группа успешно создана:', response.chat);
         } catch (error) {
             console.error('❌ Ошибка создания группы:', error);
-            showErrorMessage('Не удалось создать группу: ' + error.message);
+            this.notificationService.showErrorToast('Не удалось создать группу: ' + error.message);
             createBtn.disabled = false;
             createBtn.textContent = 'Создать группу';
         }
-    });
+    }
 
-    // Рендер тегов выбранных
-    async function updateSelectedTagsUI() {
+    async updateSelectedTagsUI(selectedTags, selectedCount, validateForm) {
         if (!selectedTags || !selectedCount) return;
 
-        selectedCount.textContent = selectedContacts.length;
+        selectedCount.textContent = this.selectedContacts.length;
         selectedTags.innerHTML = '';
 
-        if (selectedContacts.length === 0) {
+        if (this.selectedContacts.length === 0) {
             selectedTags.innerHTML = '<span class="selected-empty">Никто не выбран</span>';
             return;
         }
 
-        for (const contactId of selectedContacts) {
-            const contact = allContacts.find(c => c.id === contactId);
+        for (const contactId of this.selectedContacts) {
+            const contact = this.allContacts.find(item => item.id === contactId);
             if (contact) {
-                const tag = createContactTag(contact, contactId, updateSelectedTagsUI, validateForm);
-                selectedTags.appendChild(tag);
+                selectedTags.appendChild(
+                    this.createContactTag(contact, contactId, () =>
+                        this.updateSelectedTagsUI(selectedTags, selectedCount, validateForm), validateForm)
+                );
             }
         }
     }
 
-    updateSelectedTagsUI();
-    console.log('✅ setupGroupModalHandlers завершена');
-}
-
-/**
- * Тег выбранного контакта
- */
-function createContactTag(user, contactId, onUpdate, onValidate) {
-    const tag = document.createElement('span');
-    tag.className = 'selected-tag';
-    const displayName = user.name || user.email?.split('@')[0] || 'Пользователь';
-    tag.innerHTML = `
-        ${escapeHtml(displayName)}
-        <button class="selected-tag-remove" data-contact-id="${contactId}" title="Удалить">✕</button>
-    `;
-
-    const removeBtn = tag.querySelector('.selected-tag-remove');
-    removeBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        selectedContacts = selectedContacts.filter(id => id !== contactId);
-        onUpdate();
-        const contactsList = document.getElementById('contacts-list');
-        if (contactsList && allContacts.length > 0) {
-            renderContacts(allContacts, contactsList, selectedContacts);
-        }
-        if (onValidate) onValidate();
-    });
-
-    return tag;
-}
-
-/**
- * Рендер списка контактов
- */
-function renderContacts(contactsToRender, container, selectedIds) {
-    if (!container) return;
-    container.innerHTML = '';
-
-    if (!contactsToRender || contactsToRender.length === 0) {
-        container.innerHTML = '<div class="no-contacts">Нет контактов для добавления</div>';
-        return;
-    }
-
-    contactsToRender.forEach(contact => {
-        const isSelected = selectedIds.includes(contact.id);
-        const contactItem = document.createElement('div');
-        contactItem.className = `contact-item ${isSelected ? 'selected' : ''}`;
-        contactItem.setAttribute('data-contact-id', contact.id);
-
-        const displayName = contact.name || contact.email?.split('@')[0] || 'Пользователь';
-
-        contactItem.innerHTML = `
-            <div class="contact-card">
-                <div class="contact-avatar-circle">
-                    ${contact.avatar_url
-                        ? `<img src="${contact.avatar_url}" alt="avatar">`
-                        : '👤'}
-                </div>
-                <div class="contact-card-info">
-                    <div class="contact-card-name">${escapeHtml(displayName)}</div>
-                    <div class="contact-card-email">${escapeHtml(contact.email || '')}</div>
-                </div>
-                <div class="contact-card-check">${isSelected ? '✓' : ''}</div>
-            </div>
+    createContactTag(user, contactId, onUpdate, onValidate) {
+        const tag = this.document.createElement('span');
+        tag.className = 'selected-tag';
+        const displayName = user.name || user.email?.split('@')[0] || 'Пользователь';
+        tag.innerHTML = `
+            ${this.escapeHtml(displayName)}
+            <button class="selected-tag-remove" data-contact-id="${contactId}" title="Удалить">✕</button>
         `;
 
-        contactItem.addEventListener('click', () => {
-            if (selectedContacts.includes(contact.id)) {
-                selectedContacts = selectedContacts.filter(id => id !== contact.id);
-            } else {
-                selectedContacts.push(contact.id);
-            }
+        const removeBtn = tag.querySelector('.selected-tag-remove');
+        removeBtn.addEventListener('click', event => {
+            event.stopPropagation();
+            this.selectedContacts = this.selectedContacts.filter(id => id !== contactId);
+            onUpdate();
 
-            renderContacts(contactsToRender, container, selectedContacts);
-            updateSelectedTagsUISimple();
-
-            const groupNameInput = document.getElementById('group-name');
-            const createBtn = document.getElementById('create-group-submit');
-            if (groupNameInput && createBtn) {
-                const nameValid = groupNameInput.value.trim().length >= 3;
-                createBtn.disabled = !(nameValid && selectedContacts.length >= 1);
+            const contactsList = this.document.getElementById('contacts-list');
+            if (contactsList && this.allContacts.length > 0) {
+                this.renderContacts(this.allContacts, contactsList);
             }
+            if (onValidate) onValidate();
         });
-
-        container.appendChild(contactItem);
-    });
-}
-
-async function updateSelectedTagsUISimple() {
-    const selectedTags = document.getElementById('selected-tags');
-    const selectedCount = document.getElementById('selected-count');
-
-    if (!selectedTags || !selectedCount) return;
-
-    selectedCount.textContent = selectedContacts.length;
-    selectedTags.innerHTML = '';
-
-    if (selectedContacts.length === 0) {
-        selectedTags.innerHTML = '<span class="selected-empty">Никто не выбран</span>';
-        return;
+        return tag;
     }
 
-    for (const contactId of selectedContacts) {
-        const contact = allContacts.find(c => c.id === contactId);
-        if (contact) {
-            const tag = createContactTag(contact, contactId, updateSelectedTagsUISimple, () => {
-                const groupNameInput = document.getElementById('group-name');
-                const createBtn = document.getElementById('create-group-submit');
-                if (groupNameInput && createBtn) {
-                    const nameValid = groupNameInput.value.trim().length >= 3;
-                    createBtn.disabled = !(nameValid && selectedContacts.length >= 1);
+    renderContacts(contactsToRender, container) {
+        if (!container) return;
+        container.innerHTML = '';
+
+        if (!contactsToRender || contactsToRender.length === 0) {
+            container.innerHTML = '<div class="no-contacts">Нет контактов для добавления</div>';
+            return;
+        }
+
+        contactsToRender.forEach(contact => {
+            const isSelected = this.selectedContacts.includes(contact.id);
+            const contactItem = this.document.createElement('div');
+            contactItem.className = `contact-item ${isSelected ? 'selected' : ''}`;
+            contactItem.setAttribute('data-contact-id', contact.id);
+            const displayName = contact.name || contact.email?.split('@')[0] || 'Пользователь';
+
+            contactItem.innerHTML = `
+                <div class="contact-card">
+                    <div class="contact-avatar-circle">👤</div>
+                    <div class="contact-card-info">
+                        <div class="contact-card-name">${this.escapeHtml(displayName)}</div>
+                        <div class="contact-card-email">${this.escapeHtml(contact.email || '')}</div>
+                    </div>
+                    <div class="contact-card-check">${isSelected ? '✓' : ''}</div>
+                </div>
+            `;
+
+            const avatarUrl = getDisplayableAvatarUrl(contact.avatar_url);
+            if (avatarUrl) {
+                const avatar = this.document.createElement('img');
+                avatar.src = avatarUrl;
+                avatar.alt = 'avatar';
+                avatar.addEventListener('error', () => {
+                    avatar.remove();
+                }, { once: true });
+                contactItem.querySelector('.contact-avatar-circle').appendChild(avatar);
+            }
+
+            contactItem.addEventListener('click', () => {
+                if (this.selectedContacts.includes(contact.id)) {
+                    this.selectedContacts = this.selectedContacts.filter(id => id !== contact.id);
+                } else {
+                    this.selectedContacts.push(contact.id);
                 }
+
+                this.renderContacts(contactsToRender, container);
+                this.updateSelectedTagsFromDocument();
             });
-            selectedTags.appendChild(tag);
+
+            container.appendChild(contactItem);
+        });
+    }
+
+    async updateSelectedTagsFromDocument() {
+        const selectedTags = this.document.getElementById('selected-tags');
+        const selectedCount = this.document.getElementById('selected-count');
+        if (!selectedTags || !selectedCount) return;
+
+        const groupNameInput = this.document.getElementById('group-name');
+        const createBtn = this.document.getElementById('create-group-submit');
+        const validateForm = () => {
+            if (!groupNameInput || !createBtn) return;
+            const nameValid = groupNameInput.value.trim().length >= 3;
+            createBtn.disabled = !(nameValid && this.selectedContacts.length >= 1);
+        };
+
+        await this.updateSelectedTagsUI(selectedTags, selectedCount, validateForm);
+        validateForm();
+    }
+
+    async loadContactsForGroup(container) {
+        try {
+            console.log('📥 Загрузка контактов...');
+            const { service } = await this.grpcServiceProvider.getService();
+            const usersResponse = await service.getUsers('');
+            const allUsers = usersResponse.users || [];
+            this.allContacts = allUsers.filter(user => user.id !== this.state.currentUser?.id);
+            console.log(`📋 Загружено ${this.allContacts.length} контактов для выбора`);
+            this.renderContacts(this.allContacts, container);
+        } catch (error) {
+            console.error('❌ Ошибка загрузки контактов:', error);
+            if (container) {
+                container.innerHTML = '<div class="no-contacts">Ошибка загрузки контактов</div>';
+            }
         }
     }
-}
 
-/**
- * Загрузка контактов для группы
- */
-async function loadContactsForGroup(container) {
-    try {
-        console.log('📥 Загрузка контактов...');
-        const { service } = await initGrpc();
-
-        const usersResponse = await service.getUsers('');
-        const allUsers = usersResponse.users || [];
-
-        const contacts = allUsers.filter(user => user.id !== state.currentUser?.id);
-        allContacts = contacts;
-
-        console.log(`📋 Загружено ${contacts.length} контактов для выбора`);
-
-        renderContacts(contacts, container, selectedContacts);
-    } catch (error) {
-        console.error('❌ Ошибка загрузки контактов:', error);
-        if (container) {
-            container.innerHTML = '<div class="no-contacts">Ошибка загрузки контактов</div>';
+    filterContactsForGroup(query, container) {
+        if (!query) {
+            this.renderContacts(this.allContacts, container);
+            return;
         }
+
+        const filtered = this.allContacts.filter(user =>
+            user.name?.toLowerCase().includes(query) ||
+            user.email?.toLowerCase().includes(query)
+        );
+        this.renderContacts(filtered, container);
     }
 }
 
-/**
- * Фильтрация контактов
- */
-function filterContactsForGroup(query, container) {
-    if (!query) {
-        renderContacts(allContacts, container, selectedContacts);
-        return;
-    }
+const groupCreationController = new GroupCreationController();
 
-    const filtered = allContacts.filter(user =>
-        (user.name?.toLowerCase().includes(query) ||
-         user.email?.toLowerCase().includes(query))
-    );
-
-    renderContacts(filtered, container, selectedContacts);
-}
+export { GroupCreationController, groupCreationController };

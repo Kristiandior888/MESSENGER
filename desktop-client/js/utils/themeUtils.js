@@ -1,113 +1,84 @@
-// js/utils/themeUtils.js
-
 const THEME_STORAGE_KEY = 'app_theme';
 
-// Доступные темы
 const THEMES = {
     DARK: 'dark',
     LIGHT: 'light'
 };
 
-// Текущая тема
-let currentTheme = THEMES.DARK;
+class ThemeManager {
+    constructor({
+        storage = globalThis.localStorage,
+        document = globalThis.document,
+        themes = THEMES
+    } = {}) {
+        this.storage = storage;
+        this.document = document;
+        this.themes = themes;
+        this.currentTheme = themes.DARK;
+    }
 
-// Загрузить сохраненную тему
-function loadSavedTheme() {
-    try {
-        const savedTheme = localStorage.getItem(THEME_STORAGE_KEY);
-        if (savedTheme && Object.values(THEMES).includes(savedTheme)) {
-            currentTheme = savedTheme;
+    loadSavedTheme() {
+        try {
+            const savedTheme = this.storage.getItem(THEME_STORAGE_KEY);
+            if (savedTheme && Object.values(this.themes).includes(savedTheme)) {
+                this.currentTheme = savedTheme;
+            }
+        } catch (error) {
+            console.error('Ошибка загрузки темы:', error);
         }
-    } catch (error) {
-        console.error('Ошибка загрузки темы:', error);
+        return this.currentTheme;
     }
-    return currentTheme;
-}
 
-// Применить тему (без перезагрузки)
-function applyTheme(theme) {
-    const linkElement = document.getElementById('theme-style');
-    const isLight = theme === THEMES.LIGHT;
-    
-    if (!linkElement) {
-        const newLink = document.createElement('link');
-        newLink.id = 'theme-style';
-        newLink.rel = 'stylesheet';
-        
-        if (isLight) {
-            newLink.href = 'style-light.css';
-        } else {
-            newLink.href = 'style.css';
+    applyTheme(theme) {
+        const isLight = theme === this.themes.LIGHT;
+        let linkElement = this.document.getElementById('theme-style');
+
+        if (!linkElement) {
+            linkElement = this.document.createElement('link');
+            linkElement.id = 'theme-style';
+            linkElement.rel = 'stylesheet';
+            this.document.head.appendChild(linkElement);
         }
-        
-        document.head.appendChild(newLink);
-    } else {
-        if (isLight) {
-            linkElement.href = 'style-light.css';
-        } else {
-            linkElement.href = 'style.css';
-        }
-    }
-    
-    // Обновляем класс на body
-    if (isLight) {
-        document.body.classList.add('light-theme');
-        document.body.classList.remove('dark-theme');
-    } else {
-        document.body.classList.add('dark-theme');
-        document.body.classList.remove('light-theme');
-    }
-    
-    currentTheme = theme;
-    console.log(`🎨 Тема применена: ${theme}`);
-}
 
-// Сохранить тему
-function saveTheme(theme) {
-    try {
-        localStorage.setItem(THEME_STORAGE_KEY, theme);
-        currentTheme = theme;
-        console.log(`💾 Тема сохранена: ${theme}`);
-        return true;
-    } catch (error) {
-        console.error('Ошибка сохранения темы:', error);
-        return false;
+        linkElement.href = isLight ? 'style-light.css' : 'style.css';
+        this.document.body.classList.toggle('light-theme', isLight);
+        this.document.body.classList.toggle('dark-theme', !isLight);
+        this.currentTheme = theme;
+        console.log(`🎨 Тема применена: ${theme}`);
     }
-}
 
-// Получить текущую тему
-function getCurrentTheme() {
-    return currentTheme;
-}
-
-// Обновить активный класс в переключателе тем
-function updateThemeSwitcherUI() {
-    const darkOption = document.getElementById('theme-dark');
-    const lightOption = document.getElementById('theme-light');
-    
-    if (darkOption && lightOption) {
-        if (currentTheme === THEMES.DARK) {
-            darkOption.classList.add('active');
-            lightOption.classList.remove('active');
-        } else {
-            lightOption.classList.add('active');
-            darkOption.classList.remove('active');
+    saveTheme(theme) {
+        try {
+            this.storage.setItem(THEME_STORAGE_KEY, theme);
+            this.currentTheme = theme;
+            console.log(`💾 Тема сохранена: ${theme}`);
+            return true;
+        } catch (error) {
+            console.error('Ошибка сохранения темы:', error);
+            return false;
         }
     }
+
+    getCurrentTheme() {
+        return this.currentTheme;
+    }
+
+    updateThemeSwitcherUI() {
+        const darkOption = this.document.getElementById('theme-dark');
+        const lightOption = this.document.getElementById('theme-light');
+
+        if (darkOption && lightOption) {
+            darkOption.classList.toggle('active', this.currentTheme === this.themes.DARK);
+            lightOption.classList.toggle('active', this.currentTheme === this.themes.LIGHT);
+        }
+    }
+
+    initialize() {
+        this.loadSavedTheme();
+        this.applyTheme(this.currentTheme);
+    }
 }
 
-// Инициализация темы при загрузке
-function initTheme() {
-    loadSavedTheme();
-    applyTheme(currentTheme);
-}
+const themeManager = new ThemeManager();
 
-export {
-    THEMES,
-    loadSavedTheme,
-    applyTheme,
-    saveTheme,
-    getCurrentTheme,
-    updateThemeSwitcherUI,
-    initTheme
-};
+export { THEMES, ThemeManager, themeManager };

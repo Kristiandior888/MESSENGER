@@ -1,181 +1,203 @@
-// js/handlers/profileHandlers.js
 import { state } from '../app.js';
-import { showScreen } from '../ui.js';
-import { saveAvatarToStorage, updateAllAvatars, fileToDataURL } from '../utils/avatarUtils.js';
-import { THEMES, saveTheme, updateThemeSwitcherUI } from '../utils/themeUtils.js';
-import { showCreateGroupModal } from './groups/index.js';
+import { screenManager as defaultScreenManager } from '../ui.js';
+import { avatarService } from '../utils/avatarUtils.js';
+import { THEMES, themeManager as defaultThemeManager } from '../utils/themeUtils.js';
+import { groupCreationController } from './groups/create-group.js';
 
-function setupProfileHandlers() {
-    console.log('Страница профиля загружена');
-
-    const profileName = document.getElementById('profile-name');
-    const profileEmail = document.getElementById('profile-email');
-    const profileAvatar = document.getElementById('profile-avatar');
-
-    if (profileName && state.currentUser) {
-        profileName.textContent = state.currentUser.name;
+class ProfileController {
+    constructor({
+        state: appState = state,
+        screenManager = defaultScreenManager,
+        document = globalThis.document,
+        storage = globalThis.localStorage,
+        avatarService: avatars = avatarService,
+        themeManager = defaultThemeManager,
+        alert: showAlert = globalThis.alert.bind(globalThis)
+    } = {}) {
+        this.state = appState;
+        this.screenManager = screenManager;
+        this.document = document;
+        this.storage = storage;
+        this.avatarService = avatars;
+        this.themeManager = themeManager;
+        this.alert = showAlert;
     }
-    if (profileEmail && state.currentUser) {
-        profileEmail.textContent = state.currentUser.email;
+
+    setup() {
+        console.log('Страница профиля загружена');
+
+        const profileName = this.document.getElementById('profile-name');
+        const profileEmail = this.document.getElementById('profile-email');
+        const profileAvatar = this.document.getElementById('profile-avatar');
+
+        if (profileName && this.state.currentUser) {
+            profileName.textContent = this.state.currentUser.name;
+        }
+        if (profileEmail && this.state.currentUser) {
+            profileEmail.textContent = this.state.currentUser.email;
+        }
+
+        this.setupAvatar(profileAvatar);
+        this.setupThemeSwitcher();
+        this.setupAvatarUpload();
+        this.setupNavigation();
+        this.setupLogout();
+        this.setupCloseButton();
     }
 
-    // Аватар
-    if (profileAvatar) {
-        if (state.userAvatar) {
-            profileAvatar.src = state.userAvatar;
-        } else {
-            const savedAvatar = localStorage.getItem('userAvatar');
-            if (savedAvatar) {
-                state.userAvatar = savedAvatar;
-                profileAvatar.src = savedAvatar;
-                updateAllAvatars(savedAvatar);
-            }
+    setupAvatar(profileAvatar) {
+        if (!profileAvatar) return;
+
+        if (this.state.userAvatar) {
+            profileAvatar.src = this.state.userAvatar;
+            return;
+        }
+
+        const savedAvatar = this.avatarService.load();
+        if (savedAvatar) {
+            this.state.userAvatar = savedAvatar;
+            profileAvatar.src = savedAvatar;
+            this.avatarService.updateAll(savedAvatar);
         }
     }
 
-    // Переключатель темы
-    const darkThemeOption = document.getElementById('theme-dark');
-    const lightThemeOption = document.getElementById('theme-light');
+    setupThemeSwitcher() {
+        const darkThemeOption = this.document.getElementById('theme-dark');
+        const lightThemeOption = this.document.getElementById('theme-light');
+        this.themeManager.updateThemeSwitcherUI();
 
-    updateThemeSwitcherUI();
+        if (darkThemeOption) {
+            const option = this.replaceWithClone(darkThemeOption);
+            option.addEventListener('click', event => {
+                event.preventDefault();
+                this.themeManager.saveTheme(THEMES.DARK);
+                this.applyThemeWithoutReload(THEMES.DARK);
+                this.themeManager.updateThemeSwitcherUI();
+            });
+        }
 
-    if (darkThemeOption) {
-        const newDarkOption = darkThemeOption.cloneNode(true);
-        darkThemeOption.parentNode.replaceChild(newDarkOption, darkThemeOption);
-
-        newDarkOption.addEventListener('click', (e) => {
-            e.preventDefault();
-            saveTheme(THEMES.DARK);
-            applyThemeWithoutReload(THEMES.DARK);
-            updateThemeSwitcherUI();
-        });
+        if (lightThemeOption) {
+            const option = this.replaceWithClone(lightThemeOption);
+            option.addEventListener('click', event => {
+                event.preventDefault();
+                this.themeManager.saveTheme(THEMES.LIGHT);
+                this.applyThemeWithoutReload(THEMES.LIGHT);
+                this.themeManager.updateThemeSwitcherUI();
+            });
+        }
     }
 
-    if (lightThemeOption) {
-        const newLightOption = lightThemeOption.cloneNode(true);
-        lightThemeOption.parentNode.replaceChild(newLightOption, lightThemeOption);
+    setupAvatarUpload() {
+        const avatarContainer = this.document.querySelector('.current-avatar');
+        const avatarUpload = this.document.getElementById('avatar-upload');
+        if (!avatarContainer || !avatarUpload) return;
 
-        newLightOption.addEventListener('click', (e) => {
-            e.preventDefault();
-            saveTheme(THEMES.LIGHT);
-            applyThemeWithoutReload(THEMES.LIGHT);
-            updateThemeSwitcherUI();
-        });
-    }
+        const container = this.replaceWithClone(avatarContainer);
+        container.addEventListener('click', () => avatarUpload.click());
 
-    // Загрузка аватара
-    const avatarContainer = document.querySelector('.current-avatar');
-    const avatarUpload = document.getElementById('avatar-upload');
-
-    if (avatarContainer && avatarUpload) {
-        const newAvatarContainer = avatarContainer.cloneNode(true);
-        avatarContainer.parentNode.replaceChild(newAvatarContainer, avatarContainer);
-
-        newAvatarContainer.addEventListener('click', () => {
-            avatarUpload.click();
-        });
-
-        avatarUpload.addEventListener('change', async (e) => {
-            const file = e.target.files[0];
+        avatarUpload.addEventListener('change', async event => {
+            const file = event.target.files[0];
             if (!file) return;
 
             if (file.size > 2 * 1024 * 1024) {
-                alert('Файл слишком большой. Максимальный размер - 2MB');
+                this.alert('Файл слишком большой. Максимальный размер - 2MB');
                 return;
             }
             if (!file.type.startsWith('image/')) {
-                alert('Пожалуйста, выберите изображение');
+                this.alert('Пожалуйста, выберите изображение');
                 return;
             }
 
             try {
-                const imageData = await fileToDataURL(file);
-                state.userAvatar = imageData;
-                saveAvatarToStorage(imageData);
-                updateAllAvatars(imageData);
+                const imageData = await this.avatarService.fileToDataURL(file);
+                this.state.userAvatar = imageData;
+                this.avatarService.save(imageData);
+                this.avatarService.updateAll(imageData);
 
-                const profileAvatarEl = document.getElementById('profile-avatar');
-                if (profileAvatarEl) profileAvatarEl.src = imageData;
-
+                const profileAvatarElement = this.document.getElementById('profile-avatar');
+                if (profileAvatarElement) profileAvatarElement.src = imageData;
                 console.log('Аватар успешно обновлен');
             } catch (error) {
                 console.error('Ошибка загрузки аватара:', error);
-                alert('Не удалось загрузить изображение');
+                this.alert('Не удалось загрузить изображение');
             }
         });
     }
 
-    // Кнопка настроек
-    const settingsBtn = document.getElementById('settings-btn');
-    if (settingsBtn) {
-        const newSettingsBtn = settingsBtn.cloneNode(true);
-        settingsBtn.parentNode.replaceChild(newSettingsBtn, settingsBtn);
-        newSettingsBtn.addEventListener('click', () => showScreen('settings'));
+    setupNavigation() {
+        const settingsBtn = this.document.getElementById('settings-btn');
+        if (settingsBtn) {
+            this.replaceWithClone(settingsBtn).addEventListener('click', () =>
+                this.screenManager.show('settings')
+            );
+        }
+
+        const createGroupBtn = this.document.getElementById('create-group-btn');
+        if (createGroupBtn) {
+            this.replaceWithClone(createGroupBtn).addEventListener('click', () => {
+                groupCreationController.show();
+            });
+        }
     }
 
-    // Кнопка «Создать группу»
-    const createGroupBtn = document.getElementById('create-group-btn');
-    if (createGroupBtn) {
-        const newCreateGroupBtn = createGroupBtn.cloneNode(true);
-        createGroupBtn.parentNode.replaceChild(newCreateGroupBtn, createGroupBtn);
-        newCreateGroupBtn.addEventListener('click', () => showCreateGroupModal());
-    }
+    setupLogout() {
+        const logoutBtn = this.document.getElementById('logout-profile-btn');
+        if (!logoutBtn) return;
 
-    // Кнопка «Выйти»
-    const logoutProfileBtn = document.getElementById('logout-profile-btn');
-    if (logoutProfileBtn) {
-        const newLogoutBtn = logoutProfileBtn.cloneNode(true);
-        logoutProfileBtn.parentNode.replaceChild(newLogoutBtn, logoutProfileBtn);
-
-        newLogoutBtn.addEventListener('click', async () => {
+        this.replaceWithClone(logoutBtn).addEventListener('click', async () => {
             console.log('🚪 Выход из системы через профиль');
 
-            const { stopGlobalMessageStream } = await import('./chat/chat-messages.js');
-            await stopGlobalMessageStream();
+            const { chatSessionService } = await import('./chat/chat-session.js');
+            await chatSessionService.cleanup();
 
-            const { resetChatInitialization } = await import('./chat/index.js');
-            resetChatInitialization();
+            const { chatController } = await import('./chat/index.js');
+            chatController.resetInitialization();
 
-            localStorage.removeItem('token');
-            localStorage.removeItem('userData');
-            localStorage.removeItem('userAvatar');
+            this.storage.removeItem('token');
+            this.storage.removeItem('userData');
+            this.storage.removeItem('userAvatar');
 
-            state.isAuthenticated = false;
-            state.currentUser = null;
-            state.token = null;
-            state.currentChat = null;
-            state.userAvatar = null;
-            state.chats = [];
+            this.state.isAuthenticated = false;
+            this.state.currentUser = null;
+            this.state.token = null;
+            this.state.currentChat = null;
+            this.state.userAvatar = null;
+            this.state.chats = [];
 
-            showScreen('loginRequest');
+            await this.screenManager.show('loginRequest');
         });
     }
 
-    // Кнопка закрытия
-    const closeBtn = document.getElementById('close-profile-btn');
-    if (closeBtn) {
-        const newCloseBtn = closeBtn.cloneNode(true);
-        closeBtn.parentNode.replaceChild(newCloseBtn, closeBtn);
-        newCloseBtn.addEventListener('click', async () => {
+    setupCloseButton() {
+        const closeBtn = this.document.getElementById('close-profile-btn');
+        if (!closeBtn) return;
+
+        this.replaceWithClone(closeBtn).addEventListener('click', async () => {
             console.log('🔙 Возврат из профиля в чат');
-            await showScreen('chat');
+            await this.screenManager.show('chat');
         });
     }
-}
 
-// Просто меняем href CSS — цвета берутся из файла темы
-function applyThemeWithoutReload(theme) {
-    const linkElement = document.getElementById('theme-style');
-    const isLight = theme === THEMES.LIGHT;
+    applyThemeWithoutReload(theme) {
+        const linkElement = this.document.getElementById('theme-style');
+        const isLight = theme === THEMES.LIGHT;
 
-    if (linkElement) {
-        linkElement.href = isLight ? 'style-light.css' : 'style.css';
+        if (linkElement) {
+            linkElement.href = isLight ? 'style-light.css' : 'style.css';
+        }
+
+        this.document.body.classList.toggle('light-theme', isLight);
+        this.document.body.classList.toggle('dark-theme', !isLight);
+        console.log(`✅ Тема применена: ${theme}`);
     }
 
-    document.body.classList.toggle('light-theme', isLight);
-    document.body.classList.toggle('dark-theme', !isLight);
-
-    console.log(`✅ Тема применена: ${theme}`);
+    replaceWithClone(element) {
+        const clone = element.cloneNode(true);
+        element.parentNode.replaceChild(clone, element);
+        return clone;
+    }
 }
 
-export { setupProfileHandlers };
+const profileController = new ProfileController();
+
+export { ProfileController, profileController };

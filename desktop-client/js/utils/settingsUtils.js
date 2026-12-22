@@ -1,5 +1,3 @@
-// js/utils/settingsUtils.js
-
 const DEFAULT_SETTINGS = {
     fontSize: 14,
     soundNotifications: true,
@@ -8,86 +6,86 @@ const DEFAULT_SETTINGS = {
     compactMode: false
 };
 
-let pendingSettings = { ...DEFAULT_SETTINGS };
+class SettingsManager {
+    constructor({
+        storage = globalThis.localStorage,
+        document = globalThis.document,
+        defaults = DEFAULT_SETTINGS
+    } = {}) {
+        this.storage = storage;
+        this.document = document;
+        this.defaults = defaults;
+        this.pendingSettings = { ...defaults };
+    }
 
-function loadSettings() {
-    try {
-        const saved = localStorage.getItem('app_settings');
-        if (saved) {
-            const parsed = JSON.parse(saved);
-            pendingSettings = { ...DEFAULT_SETTINGS, ...parsed };
-            return { ...pendingSettings };
+    load() {
+        try {
+            const saved = this.storage.getItem('app_settings');
+            if (saved) {
+                const parsed = JSON.parse(saved);
+                this.pendingSettings = { ...this.defaults, ...parsed };
+                return { ...this.pendingSettings };
+            }
+        } catch (error) {
+            console.error('Ошибка загрузки настроек:', error);
         }
-    } catch (error) {
-        console.error('Ошибка загрузки настроек:', error);
+
+        this.pendingSettings = { ...this.defaults };
+        return { ...this.defaults };
     }
-    pendingSettings = { ...DEFAULT_SETTINGS };
-    return { ...DEFAULT_SETTINGS };
-}
 
-function saveSettings(settings) {
-    try {
-        localStorage.setItem('app_settings', JSON.stringify(settings));
-        console.log('Настройки сохранены:', settings);
-        return true;
-    } catch (error) {
-        console.error('Ошибка сохранения настроек:', error);
-        return false;
+    save(settings) {
+        try {
+            this.storage.setItem('app_settings', JSON.stringify(settings));
+            console.log('Настройки сохранены:', settings);
+            return true;
+        } catch (error) {
+            console.error('Ошибка сохранения настроек:', error);
+            return false;
+        }
+    }
+
+    applyFontSize(size) {
+        const scale = size / 14;
+        this.document.documentElement.style.setProperty('--font-scale', scale);
+        console.log(`Размер шрифта: ${size}px → --font-scale: ${scale.toFixed(3)}`);
+    }
+
+    applyCompactMode(enabled) {
+        this.document.body.classList.toggle('compact-mode', enabled);
+        console.log(`Компактный режим: ${enabled ? 'включён' : 'выключен'}`);
+    }
+
+    applyShowTime(enabled) {
+        this.document.body.classList.toggle('hide-time', !enabled);
+        console.log(`Показ времени: ${enabled ? 'вкл' : 'выкл'}`);
+    }
+
+    applyPending() {
+        this.applyFontSize(this.pendingSettings.fontSize);
+        this.applyCompactMode(this.pendingSettings.compactMode);
+        this.applyShowTime(this.pendingSettings.showTime);
+        this.save(this.pendingSettings);
+        console.log('Все настройки применены:', this.pendingSettings);
+    }
+
+    getPending() {
+        return { ...this.pendingSettings };
+    }
+
+    updatePending(newSettings) {
+        this.pendingSettings = { ...this.pendingSettings, ...newSettings };
+    }
+
+    applyAll() {
+        const settings = this.load();
+        this.applyFontSize(settings.fontSize);
+        this.applyCompactMode(settings.compactMode);
+        this.applyShowTime(settings.showTime);
+        return settings;
     }
 }
 
-// Применяет размер шрифта через глобальный --font-scale
-function applyFontSize(size) {
-    // size — «логический» базовый размер в px (12..20), где 14 = 1.0
-    const scale = size / 14;
-    document.documentElement.style.setProperty('--font-scale', scale);
-    console.log(`Размер шрифта: ${size}px → --font-scale: ${scale.toFixed(3)}`);
-}
+const settingsManager = new SettingsManager();
 
-// Применяет компактный режим через класс на body
-function applyCompactMode(enabled) {
-    document.body.classList.toggle('compact-mode', enabled);
-    console.log(`Компактный режим: ${enabled ? 'включён' : 'выключен'}`);
-}
-
-// Применяет показ времени через класс на body
-function applyShowTime(enabled) {
-    document.body.classList.toggle('hide-time', !enabled);
-    console.log(`Показ времени: ${enabled ? 'вкл' : 'выкл'}`);
-}
-
-function applyPendingSettings() {
-    applyFontSize(pendingSettings.fontSize);
-    applyCompactMode(pendingSettings.compactMode);
-    applyShowTime(pendingSettings.showTime);
-
-    saveSettings(pendingSettings);
-    console.log('Все настройки применены:', pendingSettings);
-}
-
-function getPendingSettings() {
-    return { ...pendingSettings };
-}
-
-function updatePendingSettings(newSettings) {
-    pendingSettings = { ...pendingSettings, ...newSettings };
-}
-
-function applyAllSettings() {
-    const settings = loadSettings();
-    applyFontSize(settings.fontSize);
-    applyCompactMode(settings.compactMode);
-    applyShowTime(settings.showTime);
-    return settings;
-}
-
-export {
-    loadSettings,
-    saveSettings,
-    applyFontSize,
-    applyAllSettings,
-    applyPendingSettings,
-    getPendingSettings,
-    updatePendingSettings,
-    DEFAULT_SETTINGS
-};
+export { DEFAULT_SETTINGS, SettingsManager, settingsManager };

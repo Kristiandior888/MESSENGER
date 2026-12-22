@@ -104,98 +104,101 @@ const emojiDescriptions = {
 //  НЕДАВНИЕ ЭМОДЗИ
 // ============================================================
 
-function loadRecentEmojis() {
-    try {
-        const recent = localStorage.getItem('recentEmojis');
-        return recent ? JSON.parse(recent) : [];
-    } catch (e) {
-        console.error('Ошибка загрузки недавних эмодзи:', e);
-        return [];
-    }
-}
-
-function saveRecentEmoji(emoji) {
-    try {
-        let recent = loadRecentEmojis();
-        recent = [emoji, ...recent.filter(e => e !== emoji)].slice(0, 20);
-        localStorage.setItem('recentEmojis', JSON.stringify(recent));
-        emojiLibrary.recent = recent;
-    } catch (e) {
-        console.error('Ошибка сохранения эмодзи:', e);
-    }
-}
-
-// ============================================================
-//  ПУБЛИЧНОЕ API
-// ============================================================
-
-function getEmojisByCategory(category) {
-    if (category === 'recent') {
-        return loadRecentEmojis();
-    }
-    return emojiLibrary[category] || [];
-}
-
-function getEmojiDescription(emoji) {
-    return emojiDescriptions[emoji] || 'Эмодзи';
-}
-
-/**
- * Рендерит сетку эмодзи в контейнере.
- */
-function renderEmojiPanel(container, category = 'smileys') {
-    if (!container) return;
-
-    const emojis = getEmojisByCategory(category);
-    container.innerHTML = '';
-
-    if (emojis.length === 0) {
-        const empty = document.createElement('div');
-        empty.className = 'emoji-empty';
-        empty.textContent = category === 'recent' ? 'Нет недавних эмодзи' : 'Нет эмодзи';
-        container.appendChild(empty);
-        return;
+class EmojiPickerService {
+    constructor({
+        storage = globalThis.localStorage,
+        document = globalThis.document,
+        library = emojiLibrary,
+        descriptions = emojiDescriptions
+    } = {}) {
+        this.storage = storage;
+        this.document = document;
+        this.library = library;
+        this.descriptions = descriptions;
     }
 
-    const fragment = document.createDocumentFragment();
+    loadRecentEmojis() {
+        try {
+            const recent = this.storage.getItem('recentEmojis');
+            return recent ? JSON.parse(recent) : [];
+        } catch (error) {
+            console.error('Ошибка загрузки недавних эмодзи:', error);
+            return [];
+        }
+    }
 
-    emojis.forEach(emoji => {
-        const item = document.createElement('button');
-        item.type = 'button';
-        item.className = 'emoji-item';
-        item.textContent = emoji;
-        item.dataset.emoji = emoji;
+    saveRecentEmoji(emoji) {
+        try {
+            const recent = this.loadRecentEmojis()
+                .filter(item => item !== emoji);
+            const updatedRecent = [emoji, ...recent].slice(0, 20);
+            this.storage.setItem('recentEmojis', JSON.stringify(updatedRecent));
+            this.library.recent = updatedRecent;
+        } catch (error) {
+            console.error('Ошибка сохранения эмодзи:', error);
+        }
+    }
 
-        const description = getEmojiDescription(emoji);
-        item.title = description;
-        item.setAttribute('aria-label', description);
+    getEmojisByCategory(category) {
+        if (category === 'recent') {
+            return this.loadRecentEmojis();
+        }
+        return this.library[category] || [];
+    }
 
-        item.addEventListener('click', () => {
-            const field = document.getElementById('message-field');
-            if (!field) return;
+    getEmojiDescription(emoji) {
+        return this.descriptions[emoji] || 'Эмодзи';
+    }
 
-            const start = field.selectionStart;
-            const end = field.selectionEnd;
-            const value = field.value;
+    renderEmojiPanel(container, category = 'smileys') {
+        if (!container) return;
 
-            field.value = value.substring(0, start) + emoji + value.substring(end);
-            field.selectionStart = field.selectionEnd = start + emoji.length;
-            field.focus();
+        const emojis = this.getEmojisByCategory(category);
+        container.innerHTML = '';
 
-            saveRecentEmoji(emoji);
+        if (emojis.length === 0) {
+            const empty = this.document.createElement('div');
+            empty.className = 'emoji-empty';
+            empty.textContent = category === 'recent' ? 'Нет недавних эмодзи' : 'Нет эмодзи';
+            container.appendChild(empty);
+            return;
+        }
+
+        const fragment = this.document.createDocumentFragment();
+        emojis.forEach(emoji => {
+            const item = this.document.createElement('button');
+            item.type = 'button';
+            item.className = 'emoji-item';
+            item.textContent = emoji;
+            item.dataset.emoji = emoji;
+
+            const description = this.getEmojiDescription(emoji);
+            item.title = description;
+            item.setAttribute('aria-label', description);
+            item.addEventListener('click', () => {
+                const field = this.document.getElementById('message-field');
+                if (!field) return;
+
+                const start = field.selectionStart;
+                const end = field.selectionEnd;
+                const value = field.value;
+                field.value = value.substring(0, start) + emoji + value.substring(end);
+                field.selectionStart = field.selectionEnd = start + emoji.length;
+                field.focus();
+                this.saveRecentEmoji(emoji);
+            });
+
+            fragment.appendChild(item);
         });
 
-        fragment.appendChild(item);
-    });
-
-    container.appendChild(fragment);
+        container.appendChild(fragment);
+    }
 }
+
+const emojiPickerService = new EmojiPickerService();
 
 export {
     emojiLibrary,
-    getEmojisByCategory,
-    renderEmojiPanel,
-    saveRecentEmoji,
-    loadRecentEmojis,
-    getEmojiDescription
+    EmojiPickerService,
+    emojiPickerService
 };

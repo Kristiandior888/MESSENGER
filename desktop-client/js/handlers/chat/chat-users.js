@@ -1,151 +1,136 @@
-// js/handlers/chat/chat-users.js
 import { state } from '../../app.js';
-import { initGrpc } from './grpc-init.js';
+import { grpcServiceProvider } from './grpc-init.js';
 
-const userNamesCache = new Map();
-const userEmailsCache = new Map();
-
-/**
- * Загружает всех пользователей с сервера и заполняет кэши.
- * Возвращает массив пользователей.
- */
-export async function loadAllUsersFromServer() {
-    try {
-        const { service } = await initGrpc();
-
-        if (typeof service.getUsers !== 'function') {
-            console.warn('Метод getUsers не реализован на сервере');
-            return [];
+class UserDirectoryService {
+    constructor({
+        state: appState = state,
+        grpcServiceProvider: grpcProvider = grpcServiceProvider,
+        refreshChats = async () => {
+            const { chatListController } = await import('../groups/index.js');
+            return chatListController.updateChatsList();
+        },
+        updateChatArea = async () => {
+            const { chatUIController } = await import('./chat-ui.js');
+            return chatUIController.updateChatAreaUI();
         }
-
-        const response = await service.getUsers('');
-
-        if (response.error) {
-            console.error('Ошибка загрузки пользователей:', response.error);
-            return [];
-        }
-
-        const allUsersFromServer = response.users || [];
-
-        userNamesCache.clear();
-        userEmailsCache.clear();
-
-        allUsersFromServer.forEach(user => {
-            const userName = user.name || user.email?.split('@')[0] ||
-                (user.id === state.currentUser?.id ? 'Вы' : 'Пользователь');
-            userNamesCache.set(user.id, userName);
-            userEmailsCache.set(user.id, user.email);
-        });
-
-        if (state.currentUser && !userNamesCache.has(state.currentUser.id)) {
-            userNamesCache.set(state.currentUser.id, 'Вы');
-            userEmailsCache.set(state.currentUser.id, state.currentUser.email);
-        }
-
-        console.log(`📋 Загружено ${allUsersFromServer.length} пользователей в кэш`);
-
-        return allUsersFromServer;
-
-    } catch (error) {
-        console.error('❌ Ошибка загрузки пользователей:', error);
-        return [];
-    }
-}
-
-/**
- * Обёртка над loadAllUsersFromServer — оставлена для совместимости.
- */
-export async function loadAllUsersMap() {
-    return loadAllUsersFromServer();
-}
-
-/**
- * Получить одного пользователя с сервера (или из кэша).
- */
-export async function fetchAndCacheUserData(userId) {
-    if (!userId) return null;
-
-    if (userNamesCache.has(userId) && userEmailsCache.has(userId)) {
-        return {
-            name: userNamesCache.get(userId),
-            email: userEmailsCache.get(userId),
-        };
+    } = {}) {
+        this.state = appState;
+        this.grpcServiceProvider = grpcProvider;
+        this.refreshChats = refreshChats;
+        this.updateChatArea = updateChatArea;
+        this.userNames = new Map();
+        this.userEmails = new Map();
     }
 
-    try {
-        const { service } = await initGrpc();
-        const response = await service.getUser(userId);
+    async loadAllFromServer() {
+        try {
+            const { service } = await this.grpcServiceProvider.getService();
 
-        if (response && response.user) {
-            const name = response.user.name || response.user.email?.split('@')[0] || null;
-            userNamesCache.set(userId, name);
-            userEmailsCache.set(userId, response.user.email);
+            if (typeof service.getUsers !== 'function') {
+                console.warn('Метод getUsers не реализован на сервере');
+                return [];
+            }
+
+            const response = await service.getUsers('');
+            if (response.error) {
+                console.error('Ошибка загрузки пользователей:', response.error);
+                return [];
+            }
+
+            const users = response.users || [];
+            this.userNames.clear();
+            this.userEmails.clear();
+
+            users.forEach(user => {
+                const userName = user.name || user.email?.split('@')[0] ||
+                    (user.id === this.state.currentUser?.id ? 'Вы' : 'Пользователь');
+                this.userNames.set(user.id, userName);
+                this.userEmails.set(user.id, user.email);
+            });
+
+            if (this.state.currentUser && !this.userNames.has(this.state.currentUser.id)) {
+                this.userNames.set(this.state.currentUser.id, 'Вы');
+                this.userEmails.set(this.state.currentUser.id, this.state.currentUser.email);
+            }
+
+            console.log(`📋 Загружено ${users.length} пользователей в кэш`);
+            return users;
+        } catch (error) {
+            console.error('❌ Ошибка загрузки пользователей:', error);
+            return [];
+        }
+    }
+
+    async fetchAndCacheUserData(userId) {
+        if (!userId) return null;
+
+        if (this.userNames.has(userId) && this.userEmails.has(userId)) {
             return {
-                name: name,
-                email: response.user.email,
+                name: this.userNames.get(userId),
+                email: this.userEmails.get(userId)
             };
         }
-    } catch (error) {
-        console.error(`❌ Ошибка загрузки пользователя ${userId}:`, error);
+
+        try {
+            const { service } = await this.grpcServiceProvider.getService();
+            const response = await service.getUser(userId);
+
+            if (response && response.user) {
+                const name = response.user.name || response.user.email?.split('@')[0] || null;
+                this.userNames.set(userId, name);
+                this.userEmails.set(userId, response.user.email);
+                return {
+                    name,
+                    email: response.user.email
+                };
+            }
+        } catch (error) {
+            console.error(`❌ Ошибка загрузки пользователя ${userId}:`, error);
+        }
+
+        return null;
     }
 
-    return null;
-}
-
-/**
- * Получить всех пользователей из кэша (кроме себя).
- * Используется в updateChatsList для отображения «пользователей без чатов».
- */
-export function getAllUsersFromCache() {
-    const users = [];
-    for (const [id, name] of userNamesCache) {
-        if (id === state.currentUser?.id) continue;
-        users.push({
-            id,
-            name,
-            email: userEmailsCache.get(id),
-        });
+    getAllUsersFromCache() {
+        const users = [];
+        for (const [id, name] of this.userNames) {
+            if (id === this.state.currentUser?.id) continue;
+            users.push({
+                id,
+                name,
+                email: this.userEmails.get(id)
+            });
+        }
+        return users;
     }
-    return users;
-}
 
-/**
- * Получить имя пользователя из кэша (синхронно).
- */
-export function getCachedUserName(userId) {
-    return userNamesCache.get(userId) || null;
-}
+    getCachedUserName(userId) {
+        return this.userNames.get(userId) || null;
+    }
 
-/**
- * Получить email пользователя из кэша (синхронно).
- */
-export function getCachedUserEmail(userId) {
-    return userEmailsCache.get(userId) || null;
-}
+    getCachedUserEmail(userId) {
+        return this.userEmails.get(userId) || null;
+    }
 
-/**
- * Обновить имена всех чатов в state, затем перерисовать список.
- */
-export async function refreshAllChatNames() {
-    await loadAllUsersFromServer();
+    async refreshAllChatNames() {
+        await this.loadAllFromServer();
 
-    for (const chat of state.chats) {
-        if (chat.type === 'GROUP' || chat.type === 1) continue;
+        for (const chat of this.state.chats) {
+            if (chat.type === 'GROUP' || chat.type === 1) continue;
 
-        if (chat.other_user_id && userNamesCache.has(chat.other_user_id)) {
-            chat.other_user_name = userNamesCache.get(chat.other_user_id);
-            chat.other_user_email = userEmailsCache.get(chat.other_user_id);
+            if (chat.other_user_id && this.userNames.has(chat.other_user_id)) {
+                chat.other_user_name = this.userNames.get(chat.other_user_id);
+                chat.other_user_email = this.userEmails.get(chat.other_user_id);
+            }
+        }
+
+        await this.refreshChats();
+        if (this.state.currentChat) {
+            await this.updateChatArea();
         }
     }
-
-    const { updateChatsList } = await import('../groups/index.js');
-    await updateChatsList();
-
-    if (state.currentChat) {
-        const { updateChatAreaUI } = await import('./chat-ui.js');
-        await updateChatAreaUI();
-    }
 }
 
-// Псевдоним для совместимости со старым API
-export const fetchAndCacheUserName = fetchAndCacheUserData;
+const userDirectoryService = new UserDirectoryService();
+
+export { UserDirectoryService, userDirectoryService };

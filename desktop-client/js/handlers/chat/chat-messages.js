@@ -1,372 +1,233 @@
-// js/handlers/chat/chat-messages.js
-
 import { state } from '../../app.js';
-import { initGrpc, getCurrentChat, isGroupChat } from './chat-core.js';
-import { updateChatsList } from '../groups/index.js';
-import { showErrorMessage } from './chat-ui.js';
+import { grpcServiceProvider, messageStreamManager as defaultMessageStreamManager } from './grpc-init.js';
+import { chatSessionService as defaultChatSessionService } from './chat-session.js';
+import { isGroupChat } from '../../utils/chatUtils.js';
+import { notificationService } from '../../utils/notificationUtils.js';
 import { formatMessageTime, formatDateSeparator, getDateKey } from '../../utils/dateUtils.js';
 
-let lastRenderedDateKey = null;
-let isLoadingMessages = false;
-let lastProcessedMessageIds = new Set();
-let isStreamStarted = false;
-let messageStream = null;
-let reconnectTimeout = null;
-let isShuttingDown = false;
-let shutdownTimeout = null;
-let isStoppingStream = false;
-
-/**
- * Создание DOM-элемента сообщения
- */
-export function createMessageElement(msg, chat) {
-    const isSent = msg.sender_id === state.currentUser?.id;
-    const type = isSent ? 'sent' : 'received';
-    const timeStr = formatMessageTime(msg.timestamp);
-
-    const messageDiv = document.createElement('div');
-    messageDiv.className = `message ${type}`;
-    messageDiv.dataset.messageId = msg.id;
-
-    const isGroup = isGroupChat(chat);
-
-    if (isGroup && !isSent) {
-        let senderName = 'Пользователь';
-
-        if (chat.participants && Array.isArray(chat.participants)) {
-            const sender = chat.participants.find(p => p.id === msg.sender_id);
-            if (sender) {
-                senderName = sender.name || sender.email?.split('@')[0] || 'Пользователь';
-            }
-        }
-
-        if (msg.sender_name) {
-            senderName = msg.sender_name;
-        }
-
-        const senderDiv = document.createElement('div');
-        senderDiv.className = 'message-sender';
-        senderDiv.textContent = senderName;
-        messageDiv.appendChild(senderDiv);
+class MessageStreamController {
+    constructor({
+        state: appState = state,
+        document = globalThis.document,
+        grpcServiceProvider: grpcProvider = grpcServiceProvider,
+        messageStreamManager: streamManager = defaultMessageStreamManager,
+        chatSessionService = defaultChatSessionService,
+        isGroupChat: isGroup = (...args) => isGroupChat(...args),
+        updateChatsList: refreshChats = async (...args) => {
+            const { chatListController } = await import('../groups/index.js');
+            return chatListController.updateChatsList(...args);
+        },
+        notificationService: notifications = notificationService,
+        formatMessageTime: formatTime = formatMessageTime,
+        formatDateSeparator: formatDate = formatDateSeparator,
+        getDateKey: dateKey = getDateKey,
+    } = {}) {
+        this.state = appState;
+        this.document = document;
+        this.grpcServiceProvider = grpcProvider;
+        this.messageStreamManager = streamManager;
+        this.chatSessionService = chatSessionService;
+        this.isGroupChat = isGroup;
+        this.updateChatsList = refreshChats;
+        this.notificationService = notifications;
+        this.formatMessageTime = formatTime;
+        this.formatDateSeparator = formatDate;
+        this.getDateKey = dateKey;
+        this.lastRenderedDateKey = null;
+        this.isLoadingMessages = false;
+        this.lastProcessedMessageIds = new Set();
     }
 
-    if (msg.text) {
-        const textDiv = document.createElement('div');
-        textDiv.className = 'text';
-        textDiv.textContent = msg.text;
-        messageDiv.appendChild(textDiv);
-    }
+    createMessageElement(message, chat) {
+        const isSent = message.sender_id === this.state.currentUser?.id;
+        const type = isSent ? 'sent' : 'received';
+        const timeText = this.formatMessageTime(message.timestamp);
 
-    const metaDiv = document.createElement('div');
-    metaDiv.className = 'message-meta';
+        const messageDiv = this.document.createElement('div');
+        messageDiv.className = `message ${type}`;
+        messageDiv.dataset.messageId = message.id;
 
-    if (timeStr) {
-        const timeSpan = document.createElement('span');
-        timeSpan.className = 'time';
-        timeSpan.textContent = timeStr;
-        metaDiv.appendChild(timeSpan);
-    }
+        const isGroup = this.isGroupChat(chat);
+        if (isGroup && !isSent) {
+            let senderName = 'Пользователь';
 
-    if (type === 'sent') {
-        const statusSpan = document.createElement('span');
-        const status = msg.status?.toLowerCase() || 'sent';
-        statusSpan.className = `message-status ${status}`;
-        metaDiv.appendChild(statusSpan);
-    }
-
-    messageDiv.appendChild(metaDiv);
-
-    return messageDiv;
-}
-
-/**
- * Создание элемента-разделителя даты
- */
-export function createDateSeparatorElement(timestamp) {
-    const separatorDiv = document.createElement('div');
-    separatorDiv.className = 'date-separator';
-
-    const label = document.createElement('span');
-    label.className = 'date-separator-label';
-    label.textContent = formatDateSeparator(timestamp);
-
-    separatorDiv.appendChild(label);
-    return separatorDiv;
-}
-
-/**
- * Добавление нового сообщения в конец списка (из стрима)
- */
-export function appendNewMessage(chatId, message, chat) {
-    const messagesDiv = document.getElementById('messages');
-    if (!messagesDiv) return false;
-
-    const currentChat = getCurrentChat();
-    if (currentChat !== chatId) return false;
-
-    if (lastProcessedMessageIds.has(message.id)) {
-        return false;
-    }
-
-    if (document.querySelector(`.message[data-message-id="${message.id}"]`)) {
-        return false;
-    }
-
-    lastProcessedMessageIds.add(message.id);
-
-    if (lastProcessedMessageIds.size > 100) {
-        const toDelete = [...lastProcessedMessageIds][0];
-        lastProcessedMessageIds.delete(toDelete);
-    }
-
-    const noMessagesDiv = messagesDiv.querySelector('.no-messages');
-    if (noMessagesDiv) {
-        noMessagesDiv.remove();
-    }
-
-    // Вставляем разделитель даты, если сменился день
-    const dateKey = getDateKey(message.timestamp);
-    if (dateKey && dateKey !== lastRenderedDateKey) {
-        messagesDiv.appendChild(createDateSeparatorElement(message.timestamp));
-        lastRenderedDateKey = dateKey;
-    }
-
-    const messageElement = createMessageElement(message, chat);
-    messagesDiv.appendChild(messageElement);
-    messagesDiv.scrollTop = messagesDiv.scrollHeight;
-
-    return true;
-}
-
-/**
- * Загрузка истории сообщений с сервера
- */
-export async function loadMessagesFromServer(chatId) {
-    if (!chatId) return;
-
-    isLoadingMessages = true;
-
-    try {
-        const { service } = await initGrpc();
-        const response = await service.getMessages(chatId, 50);
-
-        const messagesDiv = document.getElementById('messages');
-        if (!messagesDiv) return;
-
-        messagesDiv.innerHTML = '';
-        lastProcessedMessageIds.clear();
-        lastRenderedDateKey = null;
-
-        if (!response.messages || response.messages.length === 0) {
-            messagesDiv.innerHTML = '<div class="no-messages">Нет сообщений. Напишите первое сообщение!</div>';
-            return;
-        }
-
-        const currentChat = state.chats?.find(c => c.id === chatId);
-
-        const sortedMessages = [...response.messages].sort((a, b) => {
-            const timeA = Number(a.timestamp) || 0;
-            const timeB = Number(b.timestamp) || 0;
-            return timeA - timeB;
-        });
-
-        sortedMessages.forEach(msg => {
-            lastProcessedMessageIds.add(msg.id);
-        });
-
-        sortedMessages.forEach(msg => {
-            const dateKey = getDateKey(msg.timestamp);
-
-            if (dateKey && dateKey !== lastRenderedDateKey) {
-                messagesDiv.appendChild(createDateSeparatorElement(msg.timestamp));
-                lastRenderedDateKey = dateKey;
-            }
-
-            const messageElement = createMessageElement(msg, currentChat);
-            messagesDiv.appendChild(messageElement);
-        });
-
-        messagesDiv.scrollTop = messagesDiv.scrollHeight;
-
-    } catch (error) {
-        console.error('❌ Ошибка загрузки сообщений:', error);
-        showErrorMessage('Не удалось загрузить сообщения');
-    } finally {
-        isLoadingMessages = false;
-    }
-}
-
-/**
- * Запуск глобального стрима сообщений.
- */
-export async function startGlobalMessageStream() {
-    if (isStreamStarted) return;
-
-    // Если идёт остановка — подождём и попробуем ещё раз
-    if (isShuttingDown) {
-        setTimeout(() => {
-            if (!isStreamStarted && !isShuttingDown && state.token && state.chats?.length > 0) {
-                startGlobalMessageStream();
-            }
-        }, 1000);
-        return;
-    }
-
-    if (!state.token) return;
-
-    try {
-        const { service } = await initGrpc();
-
-        const chatIds = state.chats?.map(chat => chat.id).filter(id => id && !id.startsWith('temp_')) || [];
-
-        if (chatIds.length === 0) {
-            setTimeout(() => {
-                if (!isShuttingDown && !isStreamStarted && state.chats?.length > 0) {
-                    startGlobalMessageStream();
+            if (chat.participants && Array.isArray(chat.participants)) {
+                const sender = chat.participants.find(participant => participant.id === message.sender_id);
+                if (sender) {
+                    senderName = sender.name || sender.email?.split('@')[0] || 'Пользователь';
                 }
-            }, 2000);
-            return;
-        }
-
-        const Metadata = window.grpc?.Metadata;
-        if (!Metadata) return;
-
-        const metadata = new Metadata();
-        if (state.token) {
-            metadata.add('authorization', `Bearer ${state.token}`);
-        }
-
-        if (typeof service.client.StreamMessages !== 'function') return;
-
-        messageStream = service.client.StreamMessages({ chatids: chatIds }, metadata);
-
-        messageStream.on('data', (message) => {
-            const chat = state.chats?.find(c => c.id === message.chatid);
-            if (!chat) return;
-
-            if (state.currentChat === message.chatid) {
-                appendNewMessage(message.chatid, message, chat);
             }
 
-            updateChatLastMessage(message.chatid, message);
-        });
+            if (message.sender_name) {
+                senderName = message.sender_name;
+            }
 
-        messageStream.on('error', (error) => {
-            // Игнорируем отмену — мы сами остановили стрим
-            if (isStoppingStream || isShuttingDown || error.code === 1) {
-                console.log('Стрим отменён локально, игнорируем');
+            const senderDiv = this.document.createElement('div');
+            senderDiv.className = 'message-sender';
+            senderDiv.textContent = senderName;
+            messageDiv.appendChild(senderDiv);
+        }
+
+        if (message.text) {
+            const textDiv = this.document.createElement('div');
+            textDiv.className = 'text';
+            textDiv.textContent = message.text;
+            messageDiv.appendChild(textDiv);
+        }
+
+        const metaDiv = this.document.createElement('div');
+        metaDiv.className = 'message-meta';
+
+        if (timeText) {
+            const timeSpan = this.document.createElement('span');
+            timeSpan.className = 'time';
+            timeSpan.textContent = timeText;
+            metaDiv.appendChild(timeSpan);
+        }
+
+        if (type === 'sent') {
+            const statusSpan = this.document.createElement('span');
+            const status = message.status?.toLowerCase() || 'sent';
+            statusSpan.className = `message-status ${status}`;
+            metaDiv.appendChild(statusSpan);
+        }
+
+        messageDiv.appendChild(metaDiv);
+        return messageDiv;
+    }
+
+    createDateSeparatorElement(timestamp) {
+        const separatorDiv = this.document.createElement('div');
+        separatorDiv.className = 'date-separator';
+
+        const label = this.document.createElement('span');
+        label.className = 'date-separator-label';
+        label.textContent = this.formatDateSeparator(timestamp);
+
+        separatorDiv.appendChild(label);
+        return separatorDiv;
+    }
+
+    appendNewMessage(chatId, message, chat) {
+        const messagesDiv = this.document.getElementById('messages');
+        if (!messagesDiv || this.chatSessionService.getCurrentChat() !== chatId) return false;
+
+        if (this.lastProcessedMessageIds.has(message.id)) return false;
+        if (this.document.querySelector(`.message[data-message-id="${message.id}"]`)) return false;
+
+        this.lastProcessedMessageIds.add(message.id);
+        if (this.lastProcessedMessageIds.size > 100) {
+            const oldestId = this.lastProcessedMessageIds.values().next().value;
+            this.lastProcessedMessageIds.delete(oldestId);
+        }
+
+        const noMessagesDiv = messagesDiv.querySelector('.no-messages');
+        if (noMessagesDiv) {
+            noMessagesDiv.remove();
+        }
+
+        const dateKey = this.getDateKey(message.timestamp);
+        if (dateKey && dateKey !== this.lastRenderedDateKey) {
+            messagesDiv.appendChild(this.createDateSeparatorElement(message.timestamp));
+            this.lastRenderedDateKey = dateKey;
+        }
+
+        messagesDiv.appendChild(this.createMessageElement(message, chat));
+        messagesDiv.scrollTop = messagesDiv.scrollHeight;
+        return true;
+    }
+
+    async loadMessagesFromServer(chatId) {
+        if (!chatId) return;
+
+        this.isLoadingMessages = true;
+        try {
+            const { service } = await this.grpcServiceProvider.getService();
+            const response = await service.getMessages(chatId, 50);
+
+            const messagesDiv = this.document.getElementById('messages');
+            if (!messagesDiv) return;
+
+            messagesDiv.innerHTML = '';
+            this.lastProcessedMessageIds.clear();
+            this.lastRenderedDateKey = null;
+
+            if (!response.messages || response.messages.length === 0) {
+                messagesDiv.innerHTML = '<div class="no-messages">Нет сообщений. Напишите первое сообщение!</div>';
                 return;
             }
 
-            console.error('Ошибка стрима:', error);
-            isStreamStarted = false;
-            messageStream = null;
+            const chat = this.state.chats?.find(item => item.id === chatId);
+            const sortedMessages = [...response.messages].sort((first, second) => {
+                const firstTime = Number(first.timestamp) || 0;
+                const secondTime = Number(second.timestamp) || 0;
+                return firstTime - secondTime;
+            });
 
-            if (!isShuttingDown && !isStreamStarted) {
-                if (reconnectTimeout) clearTimeout(reconnectTimeout);
-                reconnectTimeout = setTimeout(() => {
-                    startGlobalMessageStream();
-                }, 5000);
-            }
-        });
+            sortedMessages.forEach(message => {
+                this.lastProcessedMessageIds.add(message.id);
+            });
 
-        messageStream.on('end', () => {
-            isStreamStarted = false;
-            messageStream = null;
+            sortedMessages.forEach(message => {
+                const dateKey = this.getDateKey(message.timestamp);
+                if (dateKey && dateKey !== this.lastRenderedDateKey) {
+                    messagesDiv.appendChild(this.createDateSeparatorElement(message.timestamp));
+                    this.lastRenderedDateKey = dateKey;
+                }
 
-            if (!isShuttingDown && !isStreamStarted && state.chats?.length > 0) {
-                if (reconnectTimeout) clearTimeout(reconnectTimeout);
-                reconnectTimeout = setTimeout(() => {
-                    startGlobalMessageStream();
-                }, 3000);
-            }
-        });
+                messagesDiv.appendChild(this.createMessageElement(message, chat));
+            });
 
-        isStreamStarted = true;
-
-    } catch (error) {
-        console.error('❌ Ошибка запуска стрима:', error);
-        isStreamStarted = false;
-        messageStream = null;
-
-        if (!isShuttingDown) {
-            if (reconnectTimeout) clearTimeout(reconnectTimeout);
-            reconnectTimeout = setTimeout(() => {
-                startGlobalMessageStream();
-            }, 5000);
+            messagesDiv.scrollTop = messagesDiv.scrollHeight;
+        } catch (error) {
+            console.error('❌ Ошибка загрузки сообщений:', error);
+            this.notificationService.showErrorToast('Не удалось загрузить сообщения');
+        } finally {
+            this.isLoadingMessages = false;
         }
     }
-}
 
-/**
- * Остановка глобального стрима.
- */
-export async function stopGlobalMessageStream() {
-    if (shutdownTimeout) {
-        clearTimeout(shutdownTimeout);
-        shutdownTimeout = null;
+    async startGlobalMessageStream() {
+        return this.messageStreamManager.start(message => this.handleIncomingMessage(message));
     }
 
-    isShuttingDown = true;
-    isStoppingStream = true;
+    handleIncomingMessage(message) {
+        const chat = this.state.chats?.find(item => item.id === message.chatid);
+        if (!chat) return;
 
-    if (reconnectTimeout) {
-        clearTimeout(reconnectTimeout);
-        reconnectTimeout = null;
-    }
-
-    if (messageStream) {
-        try {
-            messageStream.removeAllListeners();
-            messageStream.cancel();
-        } catch (e) {
-            console.warn('Ошибка при отмене стрима:', e.message);
+        if (this.state.currentChat === message.chatid) {
+            this.appendNewMessage(message.chatid, message, chat);
         }
-        messageStream = null;
+
+        this.updateChatLastMessage(message.chatid, message);
     }
 
-    isStreamStarted = false;
+    async stopGlobalMessageStream() {
+        return this.messageStreamManager.stop();
+    }
 
-    shutdownTimeout = setTimeout(() => {
-        isShuttingDown = false;
-        isStoppingStream = false;
-        shutdownTimeout = null;
-    }, 1000);
-}
+    updateChatLastMessage(chatId, message) {
+        const chat = this.state.chats?.find(item => item.id === chatId);
+        if (chat) {
+            chat.last_message = message;
+            this.updateChatsList();
+        }
+    }
 
-/**
- * Обновление последнего сообщения в чате
- */
-function updateChatLastMessage(chatId, message) {
-    const chat = state.chats?.find(c => c.id === chatId);
-    if (chat) {
-        chat.last_message = message;
-        updateChatsList();   // ← было refreshChatsList()
+    async stopAllMessageStreams() {
+        await this.messageStreamManager.stop();
+        this.lastProcessedMessageIds.clear();
+        this.isLoadingMessages = false;
+        this.lastRenderedDateKey = null;
+    }
+
+    resetMessagesState() {
+        this.isLoadingMessages = false;
+        this.lastRenderedDateKey = null;
+        this.lastProcessedMessageIds.clear();
     }
 }
 
-/**
- * Заглушка: в текущей архитектуре используется один глобальный стрим
- */
-export async function stopMessageStreamForChat(chatId) {
-    // no-op
-}
+const messageStreamController = new MessageStreamController();
 
-/**
- * Остановка всех стримов и очистка состояния
- */
-export async function stopAllMessageStreams() {
-    await stopGlobalMessageStream();
-    lastProcessedMessageIds.clear();
-    isLoadingMessages = false;
-    lastRenderedDateKey = null;
-}
-
-/**
- * Сброс состояния сообщений (без остановки стрима)
- */
-export function resetMessagesState() {
-    isLoadingMessages = false;
-    lastRenderedDateKey = null;
-    lastProcessedMessageIds.clear();
-}
+export { MessageStreamController, messageStreamController };

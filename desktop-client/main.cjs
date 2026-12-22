@@ -1,6 +1,25 @@
-const { app, BrowserWindow, Menu } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain } = require('electron');
 const path = require('path');
-const { registerIpcHandlers } = require('./src/main/ipcHandlers.js');
+const fs = require('fs').promises;
+const { MainIpcCompositionRoot } = require('./src/main/ipcHandlers.js');
+
+const SCREEN_PAGES = new Map([
+    ['pages/login-request.html', path.join(__dirname, 'pages', 'login-request.html')],
+    ['pages/login-verify.html', path.join(__dirname, 'pages', 'login-verify.html')],
+    ['pages/chat.html', path.join(__dirname, 'pages', 'chat.html')],
+    ['pages/profile.html', path.join(__dirname, 'pages', 'profile.html')],
+    ['pages/settings.html', path.join(__dirname, 'pages', 'settings.html')],
+    ['pages/group-info.html', path.join(__dirname, 'pages', 'group-info.html')]
+]);
+
+ipcMain.handle('screens:load', async (_event, page) => {
+    const filePath = SCREEN_PAGES.get(page);
+    if (!filePath) {
+        throw new Error(`Неизвестная страница приложения: ${page}`);
+    }
+
+    return fs.readFile(filePath, 'utf8');
+});
 
 process.on('uncaughtException', (error) => {
     const msg = String(error?.message || '');
@@ -33,7 +52,7 @@ function createWindow() {
 Menu.setApplicationMenu(null);
 
 app.whenReady().then(() => {
-    registerIpcHandlers(); // Регистрируем IPC-обработчики для нейросети
+    new MainIpcCompositionRoot({ ipcMain }).register();
     createWindow();
 });
 

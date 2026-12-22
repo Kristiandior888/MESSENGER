@@ -1,173 +1,186 @@
-// js/handlers/loginVerifyHandlers.js
 import { state } from '../app.js';
-import { showScreen } from '../ui.js';
+import { screenManager as defaultScreenManager } from '../ui.js';
 import grpcService from '../grpc/grpc-service.js';
 
-let isVerifying = false;
-let isInitialized = false;
-
-export function setupLoginVerifyHandlers() {
-    console.log('setupLoginVerifyHandlers вызвана');
-
-    // Защита от повторного навешивания обработчиков
-    if (isInitialized) {
-        // Обновляем email, но обработчики не трогаем
-        const emailSpan = document.getElementById('verify-email');
-        const pendingEmail = localStorage.getItem('pendingEmail');
-        if (emailSpan && pendingEmail) {
-            emailSpan.textContent = pendingEmail;
-        }
-        return;
+class LoginVerifyController {
+    constructor({
+        state: appState = state,
+        screenManager = defaultScreenManager,
+        grpcService: service = grpcService,
+        storage = globalThis.localStorage,
+        document = globalThis.document
+    } = {}) {
+        this.state = appState;
+        this.screenManager = screenManager;
+        this.grpcService = service;
+        this.storage = storage;
+        this.document = document;
+        this.isVerifying = false;
+        this.isInitialized = false;
     }
 
-    const codeInput = document.getElementById('verify-code');
-    const verifyBtn = document.getElementById('verify-code-btn');
-    const backBtn = document.getElementById('back-to-email-btn');
-    const errorDiv = document.getElementById('verify-error');
-    const emailSpan = document.getElementById('verify-email');
+    setup() {
+        console.log('setupLoginVerifyHandlers вызвана');
 
-    if (!verifyBtn || !codeInput) {
-        console.error('Элементы экрана верификации не найдены');
-        return;
+        if (this.isInitialized) {
+            const emailSpan = this.document.getElementById('verify-email');
+            const pendingEmail = this.storage.getItem('pendingEmail');
+            if (emailSpan && pendingEmail) {
+                emailSpan.textContent = pendingEmail;
+            }
+            return;
+        }
+
+        this.codeInput = this.document.getElementById('verify-code');
+        this.verifyBtn = this.document.getElementById('verify-code-btn');
+        this.backBtn = this.document.getElementById('back-to-email-btn');
+        this.errorDiv = this.document.getElementById('verify-error');
+        this.emailSpan = this.document.getElementById('verify-email');
+
+        if (!this.verifyBtn || !this.codeInput) {
+            console.error('Элементы экрана верификации не найдены');
+            return;
+        }
+
+        const pendingEmail = this.storage.getItem('pendingEmail');
+        if (this.emailSpan && pendingEmail) {
+            this.emailSpan.textContent = pendingEmail;
+        }
+
+        const newVerifyBtn = this.verifyBtn.cloneNode(true);
+        this.verifyBtn.parentNode.replaceChild(newVerifyBtn, this.verifyBtn);
+        this.verifyBtn = newVerifyBtn;
+
+        if (this.backBtn) {
+            const newBackBtn = this.backBtn.cloneNode(true);
+            this.backBtn.parentNode.replaceChild(newBackBtn, this.backBtn);
+            this.backBtn = newBackBtn;
+            this.backBtn.addEventListener('click', event => this.handleBack(event));
+        }
+
+        this.verifyBtn.addEventListener('click', () => this.handleVerify());
+        this.codeInput.addEventListener('keydown', event => {
+            if (event.key === 'Enter') {
+                event.preventDefault();
+                this.handleVerify();
+            }
+        });
+        this.codeInput.addEventListener('input', () => this.clearError());
+
+        this.isInitialized = true;
+        console.log('✅ Обработчики верификации настроены');
     }
 
-    // Загружаем email из localStorage
-    const pendingEmail = localStorage.getItem('pendingEmail');
-    if (emailSpan && pendingEmail) {
-        emailSpan.textContent = pendingEmail;
+    clearError() {
+        if (this.errorDiv) {
+            this.errorDiv.style.display = 'none';
+            this.errorDiv.textContent = '';
+        }
+        if (this.codeInput) {
+            this.codeInput.classList.remove('error');
+        }
     }
 
-    const clearError = () => {
-        if (errorDiv) {
-            errorDiv.style.display = 'none';
-            errorDiv.textContent = '';
+    showError(message) {
+        if (this.errorDiv) {
+            this.errorDiv.textContent = message;
+            this.errorDiv.style.display = 'block';
         }
-        if (codeInput) {
-            codeInput.classList.remove('error');
+        if (this.codeInput) {
+            this.codeInput.classList.add('error');
         }
-    };
+    }
 
-    const showError = (message) => {
-        if (errorDiv) {
-            errorDiv.textContent = message;
-            errorDiv.style.display = 'block';
-        }
-        if (codeInput) {
-            codeInput.classList.add('error');
-        }
-    };
+    async handleVerify() {
+        if (this.isVerifying) return;
 
-    const handleVerify = async () => {
-        if (isVerifying) return;
-
-        const code = codeInput?.value.trim() || '';
-        const email = localStorage.getItem('pendingEmail');
+        const code = this.codeInput?.value.trim() || '';
+        const email = this.storage.getItem('pendingEmail');
 
         if (!email) {
-            showError('Email не найден. Попробуйте начать заново.');
+            this.showError('Email не найден. Попробуйте начать заново.');
             return;
         }
 
         if (!code || code.length < 4) {
-            showError('Введите код из письма');
-            codeInput?.focus();
+            this.showError('Введите код из письма');
+            this.codeInput?.focus();
             return;
         }
 
-        isVerifying = true;
-        verifyBtn.textContent = 'Проверка...';
-        verifyBtn.disabled = true;
-        clearError();
+        this.isVerifying = true;
+        this.verifyBtn.textContent = 'Проверка...';
+        this.verifyBtn.disabled = true;
+        this.clearError();
 
         try {
             console.log('📡 Проверка кода для:', email);
-            const response = await grpcService.verifyEmailCode(email, code);
+            const response = await this.grpcService.verifyEmailCode(email, code);
 
             if (response.success && response.user) {
-                // Успешный вход
-                state.isAuthenticated = true;
-                state.token = response.token;
-                state.currentUser = {
+                this.state.isAuthenticated = true;
+                this.state.token = response.token;
+                this.state.currentUser = {
                     id: response.user.id,
                     email: response.user.email,
                     name: response.user.name || response.user.email.split('@')[0],
                     avatar_url: response.user.avatar_url
                 };
+                this.state.currentChat = null;
 
-                state.currentChat = null;
+                this.storage.setItem('token', response.token);
+                this.storage.setItem('userData', JSON.stringify(this.state.currentUser));
+                this.storage.removeItem('pendingEmail');
 
-                localStorage.setItem('token', response.token);
-                localStorage.setItem('userData', JSON.stringify(state.currentUser));
-                localStorage.removeItem('pendingEmail');
+                console.log('Добро пожаловать,', this.state.currentUser.name);
 
-                console.log('Добро пожаловать,', state.currentUser.name);
-
-                const { resetChatInitialization } = await import('./chat/index.js');
-                resetChatInitialization();
-
-                await showScreen('chat');
+                const { chatController } = await import('./chat/index.js');
+                chatController.resetInitialization();
+                await this.screenManager.show('chat');
             } else {
-                showError(response.error || 'Неверный код подтверждения');
-                if (codeInput) {
-                    codeInput.value = '';
-                    codeInput.focus();
-                }
+                this.showError(response.error || 'Неверный код подтверждения');
+                this.clearCode();
             }
         } catch (error) {
             console.error('Ошибка проверки кода:', error);
-            showError('Ошибка соединения с сервером');
-            if (codeInput) {
-                codeInput.value = '';
-                codeInput.focus();
-            }
+            this.showError('Ошибка соединения с сервером');
+            this.clearCode();
         } finally {
-            isVerifying = false;
-            verifyBtn.textContent = 'Войти';
-            verifyBtn.disabled = false;
+            this.isVerifying = false;
+            this.verifyBtn.textContent = 'Войти';
+            this.verifyBtn.disabled = false;
         }
-    };
+    }
 
-    const handleBack = async (e) => {
-        if (e) {
-            e.preventDefault();
-            e.stopPropagation();
+    async handleBack(event) {
+        if (event) {
+            event.preventDefault();
+            event.stopPropagation();
         }
         console.log('🔙 Возврат к вводу email');
 
-        localStorage.removeItem('pendingEmail');
-        if (codeInput) codeInput.value = '';
-        clearError();
+        this.storage.removeItem('pendingEmail');
+        if (this.codeInput) this.codeInput.value = '';
+        this.clearError();
 
         try {
-            const { resetChatInitialization } = await import('./chat/index.js');
-            resetChatInitialization();
-        } catch (err) {
-            console.warn('Не удалось сбросить инициализацию чата:', err);
+            const { chatController } = await import('./chat/index.js');
+            chatController.resetInitialization();
+        } catch (error) {
+            console.warn('Не удалось сбросить инициализацию чата:', error);
         }
 
-        await showScreen('loginRequest');
-    };
-
-    // Убираем старые обработчики через replaceChild, чтобы не было дублей
-    const newVerifyBtn = verifyBtn.cloneNode(true);
-    verifyBtn.parentNode.replaceChild(newVerifyBtn, verifyBtn);
-
-    if (backBtn) {
-        const newBackBtn = backBtn.cloneNode(true);
-        backBtn.parentNode.replaceChild(newBackBtn, backBtn);
-        newBackBtn.addEventListener('click', handleBack);
+        await this.screenManager.show('loginRequest');
     }
 
-    newVerifyBtn.addEventListener('click', handleVerify);
-
-    codeInput.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') {
-            e.preventDefault();
-            handleVerify();
+    clearCode() {
+        if (this.codeInput) {
+            this.codeInput.value = '';
+            this.codeInput.focus();
         }
-    });
-    codeInput.addEventListener('input', clearError);
-
-    isInitialized = true;
-    console.log('✅ Обработчики верификации настроены');
+    }
 }
+
+const loginVerifyController = new LoginVerifyController();
+
+export { LoginVerifyController, loginVerifyController };

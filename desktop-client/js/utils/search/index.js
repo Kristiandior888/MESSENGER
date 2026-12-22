@@ -1,20 +1,12 @@
-// js/utils/search/index.js
-export { searchState, resetSearchState } from './search-state.js';
-
-export { searchMessages, matchMessage } from './search-core.js';
-
+export { SearchState, searchState } from './search-state.js';
+export { MessageSearchService, messageSearchService } from './search-core.js';
 export {
-    renderSearchResults,
-    createResultItem,
-    getSenderName,
+    SearchResultsRenderer,
+    searchResultsRenderer,
     escapeHtml,
     highlightText,
 } from './search-render.js';
-
 export {
-    highlightSearchResults,
-    scrollToResultInChat,
-    nextResult,
-    prevResult,
-    clearSearch,
+    SearchNavigationController,
+    searchNavigationController,
 } from './search-navigation.js';

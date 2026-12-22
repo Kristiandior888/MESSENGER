@@ -1,23 +1,32 @@
-// Этот файл — Composition Root (место, где мы собираем приложение)
+const { ipcMain: defaultIpcMain } = require('electron');
 const { StopListAdapter } = require('./adapters/StopListAdapter.js');
 const { LlmRewriterAdapter } = require('./adapters/LlmRewriterAdapter.js');
 const { CheckMessageUseCase } = require('../application/usecases/CheckMessageUseCase.js');
 const { RewriteMessageUseCase } = require('../application/usecases/RewriteMessageUseCase.js');
-const { registerRewriteHandlers } = require('./ipc/rewriteHandler.js');
+const { RewriteIpcController } = require('./ipc/rewriteHandler.js');
 
-// 1. Создаем адаптеры (инфраструктура)
-const stopListRepo = new StopListAdapter();
-const textRewriter = new LlmRewriterAdapter();
+class MainIpcCompositionRoot {
+    constructor({
+        ipcMain = defaultIpcMain,
+        stopListRepository = new StopListAdapter(),
+        textRewriter = new LlmRewriterAdapter(),
+        checkMessageUseCase = new CheckMessageUseCase(stopListRepository),
+        rewriteMessageUseCase = new RewriteMessageUseCase(textRewriter)
+    } = {}) {
+        this.rewriteIpcController = new RewriteIpcController({
+            ipcMain,
+            checkMessageUseCase,
+            rewriteMessageUseCase
+        });
+    }
 
-// 2. Создаем Use Cases (бизнес-логика)
-const checkMessageUseCase = new CheckMessageUseCase(stopListRepo);
-const rewriteMessageUseCase = new RewriteMessageUseCase(textRewriter);
+    register() {
+        this.rewriteIpcController.register();
+    }
 
-// 3. Регистрируем обработчики (связываем Electron с Use Cases)
-function registerIpcHandlers() {
-    registerRewriteHandlers(checkMessageUseCase, rewriteMessageUseCase);
+    dispose() {
+        this.rewriteIpcController.dispose();
+    }
 }
 
-module.exports = { registerIpcHandlers };
-
-//написать диай по хорошему, что бы норм было.
+module.exports = { MainIpcCompositionRoot };

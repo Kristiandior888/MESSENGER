@@ -59,80 +59,83 @@ function formatFileSize(bytes) {
     return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
 }
 
-// Сохранить файл в localStorage (временное решение)
-function saveFileToStorage(file) {
-    return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        
-        reader.onload = (e) => {
-            // Создаем объект файла для хранения
-            const fileData = {
-                name: file.name,
-                type: file.type,
-                size: file.size,
-                data: e.target.result, // base64 данные
-                lastModified: file.lastModified
+class FileStorageService {
+    constructor({
+        storage = globalThis.localStorage,
+        document = globalThis.document,
+        FileReader: FileReaderClass = globalThis.FileReader
+    } = {}) {
+        this.storage = storage;
+        this.document = document;
+        this.FileReader = FileReaderClass;
+    }
+
+    save(file) {
+        return new Promise((resolve, reject) => {
+            const reader = new this.FileReader();
+
+            reader.onload = event => {
+                const fileData = {
+                    name: file.name,
+                    type: file.type,
+                    size: file.size,
+                    data: event.target.result,
+                    lastModified: file.lastModified
+                };
+                const fileId = Date.now() + '_' + file.name.replace(/[^a-zA-Z0-9]/g, '_');
+
+                try {
+                    this.storage.setItem('file_' + fileId, JSON.stringify(fileData));
+                    console.log('Файл сохранен с ID:', fileId);
+                    resolve(fileId);
+                } catch (error) {
+                    console.error('Ошибка сохранения файла:', error);
+                    reject(error);
+                }
             };
-            
-            // Генерируем уникальный ID
-            const fileId = Date.now() + '_' + file.name.replace(/[^a-zA-Z0-9]/g, '_');
-            
-            // Сохраняем в localStorage (для демо)
-            try {
-                localStorage.setItem('file_' + fileId, JSON.stringify(fileData));
-                console.log('Файл сохранен с ID:', fileId);
-                resolve(fileId);
-            } catch (error) {
-                console.error('Ошибка сохранения файла:', error);
-                reject(error);
-            }
-        };
-        
-        reader.onerror = (error) => reject(error);
-        reader.readAsDataURL(file); // Читаем как base64
-    });
-}
 
-// Получить файл из хранилища
-function getFileFromStorage(fileId) {
-    try {
-        const fileData = localStorage.getItem('file_' + fileId);
-        return fileData ? JSON.parse(fileData) : null;
-    } catch (error) {
-        console.error('Ошибка загрузки файла:', error);
-        return null;
+            reader.onerror = error => reject(error);
+            reader.readAsDataURL(file);
+        });
+    }
+
+    get(fileId) {
+        try {
+            const fileData = this.storage.getItem('file_' + fileId);
+            return fileData ? JSON.parse(fileData) : null;
+        } catch (error) {
+            console.error('Ошибка загрузки файла:', error);
+            return null;
+        }
+    }
+
+    download(fileData, fileName) {
+        const link = this.document.createElement('a');
+        link.href = fileData.data;
+        link.download = fileName || fileData.name;
+        this.document.body.appendChild(link);
+        link.click();
+        this.document.body.removeChild(link);
+        console.log('Скачивание файла:', fileName || fileData.name);
+    }
+
+    remove(fileId) {
+        try {
+            this.storage.removeItem('file_' + fileId);
+            console.log('Файл удален из хранилища:', fileId);
+            return true;
+        } catch (error) {
+            console.error('Ошибка удаления файла:', error);
+            return false;
+        }
     }
 }
 
-// Скачать файл
-function downloadFile(fileData, fileName) {
-    // Создаем ссылку
-    const link = document.createElement('a');
-    link.href = fileData.data; // base64 данные
-    link.download = fileName || fileData.name;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    console.log('Скачивание файла:', fileName || fileData.name);
-}
-
-// Удалить файл из хранилища
-function removeFileFromStorage(fileId) {
-    try {
-        localStorage.removeItem('file_' + fileId);
-        console.log('Файл удален из хранилища:', fileId);
-        return true;
-    } catch (error) {
-        console.error('Ошибка удаления файла:', error);
-        return false;
-    }
-}
+const fileStorageService = new FileStorageService();
 
 export { 
     getFileIcon, 
     formatFileSize, 
-    saveFileToStorage, 
-    getFileFromStorage, 
-    downloadFile,
-    removeFileFromStorage 
+    FileStorageService,
+    fileStorageService
 };

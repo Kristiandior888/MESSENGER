@@ -1,159 +1,127 @@
-// js/handlers/settingsHandlers.js
-import { state } from '../app.js';
-import { showScreen } from '../ui.js';
-import { 
-    loadSettings, 
-    getPendingSettings, 
-    updatePendingSettings, 
-    applyPendingSettings 
-} from '../utils/settingsUtils.js';
-import { updateChatsList } from './groups/index.js';
-import { showNotification } from '../utils/notificationUtils.js';
+import { screenManager as defaultScreenManager } from '../ui.js';
+import { settingsManager as defaultSettingsManager } from '../utils/settingsUtils.js';
+import { chatListController } from './groups/index.js';
+import { notificationService } from '../utils/notificationUtils.js';
 
-// Флаг, чтобы предотвратить повторную инициализацию
-let isApplying = false;
+class SettingsController {
+    constructor({
+        document = globalThis.document,
+        screenManager = defaultScreenManager,
+        settingsManager = defaultSettingsManager,
+        chatListController: chats = chatListController,
+        notificationService: notifications = notificationService,
+        setTimeout: schedule = globalThis.setTimeout.bind(globalThis)
+    } = {}) {
+        this.document = document;
+        this.screenManager = screenManager;
+        this.settingsManager = settingsManager;
+        this.chatListController = chats;
+        this.notificationService = notifications;
+        this.setTimeout = schedule;
+        this.isApplying = false;
+    }
 
-// НАСТРОЙКА СТРАНИЦЫ НАСТРОЕК
-function setupSettingsHandlers() {
-    console.log('Страница настроек загружена');
-    
-    // Загружаем сохраненные настройки
-    const settings = loadSettings();
-    
-    // Элементы управления размером шрифта
-    const fontSizeValue = document.getElementById('font-size-value');
-    const decreaseBtn = document.getElementById('font-size-decrease');
-    const increaseBtn = document.getElementById('font-size-increase');
-    const previewBlock = document.querySelector('.font-preview');
-    
-    // Показываем текущий размер
-    if (fontSizeValue) {
-        fontSizeValue.textContent = settings.fontSize + 'px';
+    setup() {
+        console.log('Страница настроек загружена');
+
+        const settings = this.settingsManager.load();
+        const fontSizeValue = this.document.getElementById('font-size-value');
+        const decreaseBtn = this.document.getElementById('font-size-decrease');
+        const increaseBtn = this.document.getElementById('font-size-increase');
+        const previewBlock = this.document.querySelector('.font-preview');
+
+        if (fontSizeValue) {
+            fontSizeValue.textContent = settings.fontSize + 'px';
+        }
+        if (previewBlock) {
+            previewBlock.style.fontSize = settings.fontSize + 'px';
+        }
+
+        if (decreaseBtn) {
+            const button = this.replaceWithClone(decreaseBtn);
+            button.addEventListener('click', () => {
+                const currentSize = parseInt(fontSizeValue.textContent);
+                const newSize = Math.max(12, currentSize - 1);
+                fontSizeValue.textContent = newSize + 'px';
+
+                if (previewBlock) {
+                    previewBlock.style.fontSize = newSize + 'px';
+                }
+
+                this.settingsManager.updatePending({ fontSize: newSize });
+            });
+        }
+
+        if (increaseBtn) {
+            const button = this.replaceWithClone(increaseBtn);
+            button.addEventListener('click', () => {
+                const currentSize = parseInt(fontSizeValue.textContent);
+                const newSize = Math.min(20, currentSize + 1);
+                fontSizeValue.textContent = newSize + 'px';
+
+                if (previewBlock) {
+                    previewBlock.style.fontSize = newSize + 'px';
+                }
+
+                this.settingsManager.updatePending({ fontSize: newSize });
+            });
+        }
+
+        this.setupCheckbox('sound-notifications', settings.soundNotifications, 'soundNotifications');
+        this.setupCheckbox('popup-notifications', settings.popupNotifications, 'popupNotifications');
+        this.setupCheckbox('show-time', settings.showTime, 'showTime');
+        this.setupCheckbox('compact-mode', settings.compactMode, 'compactMode');
+        this.setupApplyButton();
+        this.setupCloseButton();
     }
-    
-    // Применяем размер к предпросмотру
-    if (previewBlock) {
-        previewBlock.style.fontSize = settings.fontSize + 'px';
-    }
-    
-    // Уменьшение шрифта
-    if (decreaseBtn) {
-        const newDecreaseBtn = decreaseBtn.cloneNode(true);
-        decreaseBtn.parentNode.replaceChild(newDecreaseBtn, decreaseBtn);
-        
-        newDecreaseBtn.addEventListener('click', () => {
-            const currentSize = parseInt(fontSizeValue.textContent);
-            const newSize = Math.max(12, currentSize - 1);
-            fontSizeValue.textContent = newSize + 'px';
-            
-            if (previewBlock) {
-                previewBlock.style.fontSize = newSize + 'px';
-            }
-            
-            updatePendingSettings({ fontSize: newSize });
+
+    setupCheckbox(id, value, setting) {
+        const checkbox = this.document.getElementById(id);
+        if (!checkbox) return;
+
+        const input = this.replaceWithClone(checkbox);
+        input.checked = value;
+        input.addEventListener('change', event => {
+            this.settingsManager.updatePending({ [setting]: event.target.checked });
         });
     }
-    
-    // Увеличение шрифта
-    if (increaseBtn) {
-        const newIncreaseBtn = increaseBtn.cloneNode(true);
-        increaseBtn.parentNode.replaceChild(newIncreaseBtn, increaseBtn);
-        
-        newIncreaseBtn.addEventListener('click', () => {
-            const currentSize = parseInt(fontSizeValue.textContent);
-            const newSize = Math.min(20, currentSize + 1);
-            fontSizeValue.textContent = newSize + 'px';
-            
-            if (previewBlock) {
-                previewBlock.style.fontSize = newSize + 'px';
-            }
-            
-            updatePendingSettings({ fontSize: newSize });
-        });
-    }
-    
-    // Переключатели (чекбоксы)
-    const soundCheckbox = document.getElementById('sound-notifications');
-    if (soundCheckbox) {
-        const newSoundCheckbox = soundCheckbox.cloneNode(true);
-        soundCheckbox.parentNode.replaceChild(newSoundCheckbox, soundCheckbox);
-        newSoundCheckbox.checked = settings.soundNotifications;
-        newSoundCheckbox.addEventListener('change', (e) => {
-            updatePendingSettings({ soundNotifications: e.target.checked });
-        });
-    }
-    
-    const popupCheckbox = document.getElementById('popup-notifications');
-    if (popupCheckbox) {
-        const newPopupCheckbox = popupCheckbox.cloneNode(true);
-        popupCheckbox.parentNode.replaceChild(newPopupCheckbox, popupCheckbox);
-        newPopupCheckbox.checked = settings.popupNotifications;
-        newPopupCheckbox.addEventListener('change', (e) => {
-            updatePendingSettings({ popupNotifications: e.target.checked });
-        });
-    }
-    
-    const showTimeCheckbox = document.getElementById('show-time');
-    if (showTimeCheckbox) {
-        const newShowTimeCheckbox = showTimeCheckbox.cloneNode(true);
-        showTimeCheckbox.parentNode.replaceChild(newShowTimeCheckbox, showTimeCheckbox);
-        newShowTimeCheckbox.checked = settings.showTime;
-        newShowTimeCheckbox.addEventListener('change', (e) => {
-            updatePendingSettings({ showTime: e.target.checked });
-        });
-    }
-    
-    const compactModeCheckbox = document.getElementById('compact-mode');
-    if (compactModeCheckbox) {
-        const newCompactModeCheckbox = compactModeCheckbox.cloneNode(true);
-        compactModeCheckbox.parentNode.replaceChild(newCompactModeCheckbox, compactModeCheckbox);
-        newCompactModeCheckbox.checked = settings.compactMode;
-        newCompactModeCheckbox.addEventListener('change', (e) => {
-            updatePendingSettings({ compactMode: e.target.checked });
-        });
-    }
-    
-    // КНОПКА "ПРИМЕНИТЬ НАСТРОЙКИ"
-    const applyBtn = document.getElementById('apply-settings-btn');
-    if (applyBtn) {
-        const newApplyBtn = applyBtn.cloneNode(true);
-        applyBtn.parentNode.replaceChild(newApplyBtn, applyBtn);
-        
-        newApplyBtn.addEventListener('click', async () => {
-            if (isApplying) return;
-            isApplying = true;
-            
+
+    setupApplyButton() {
+        const applyBtn = this.document.getElementById('apply-settings-btn');
+        if (!applyBtn) return;
+
+        const button = this.replaceWithClone(applyBtn);
+        button.addEventListener('click', async () => {
+            if (this.isApplying) return;
+            this.isApplying = true;
+
             console.log('Применяем настройки...');
-            
-            // Применяем настройки к приложению
-            applyPendingSettings();
-            
-            // Показываем уведомление
-            showNotification('Настройки успешно применены!');
-            
-            // Обновляем список чатов БЕЗ дублирования
-            await updateChatsList();
-            
-            // Возвращаемся в профиль
-            setTimeout(() => {
-                showScreen('profile');
-                isApplying = false;
+            this.settingsManager.applyPending();
+            this.notificationService.showNotification('Настройки успешно применены!');
+            await this.chatListController.updateChatsList();
+
+            this.setTimeout(() => {
+                this.screenManager.show('profile');
+                this.isApplying = false;
             }, 1000);
         });
     }
-    
-    // Кнопка закрытия
-    const closeBtn = document.getElementById('close-settings-btn');
-    if (closeBtn) {
-        const newCloseBtn = closeBtn.cloneNode(true);
-        closeBtn.parentNode.replaceChild(newCloseBtn, closeBtn);
-        
-        newCloseBtn.addEventListener('click', () => {
-            showScreen('profile');
-        });
+
+    setupCloseButton() {
+        const closeBtn = this.document.getElementById('close-settings-btn');
+        if (!closeBtn) return;
+
+        const button = this.replaceWithClone(closeBtn);
+        button.addEventListener('click', () => this.screenManager.show('profile'));
+    }
+
+    replaceWithClone(element) {
+        const clone = element.cloneNode(true);
+        element.parentNode.replaceChild(clone, element);
+        return clone;
     }
 }
 
+const settingsController = new SettingsController();
 
-
-export { setupSettingsHandlers };
+export { SettingsController, settingsController };

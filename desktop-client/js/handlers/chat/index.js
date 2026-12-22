@@ -1,178 +1,124 @@
-// js/handlers/chat/index.js
 import { state } from '../../app.js';
-import { showScreen } from '../../ui.js';
-import { showCreateGroupModal } from '../groups/index.js';
+import { groupCreationController } from '../groups/create-group.js';
+import { chatListService } from './chat-list.js';
+import { userDirectoryService } from './chat-users.js';
+import { chatUIController } from './chat-ui.js';
+import { messageStreamController } from './chat-messages.js';
+import { fileAttachmentController } from './chat-files.js';
+import { messageSendController } from './chat-message-send.js';
+import { chatSearchController } from './chat-search.js';
+import { emojiPanelController } from './chat-emoji.js';
 
-import { 
-    initGrpc, 
-    loadChatsFromServer, 
-    setCurrentChat,
-    getCurrentChat,
-    createRealChatWithUser,
-    cleanupChatResources,
-    refreshAllChatNames,
-    loadAllUsersFromServer
-} from './chat-core.js';
-import { updateChatsList } from '../groups/index.js';
+class ChatController {
+    constructor({
+        state: appState = state,
+        document = globalThis.document,
+        storage = globalThis.localStorage,
+        groupCreationController: groupCreation = groupCreationController,
+        messageStreamController: messageStream = messageStreamController,
+        chatListService: chats = chatListService,
+        chatUIController: chatUI = chatUIController,
+        fileAttachmentController: attachments = fileAttachmentController,
+        messageSendController: messageSending = messageSendController,
+        chatSearchController: searchController = chatSearchController,
+        emojiPanelController: emojiController = emojiPanelController,
+        setTimeout: schedule = globalThis.setTimeout.bind(globalThis)
+    } = {}) {
+        this.state = appState;
+        this.document = document;
+        this.storage = storage;
+        this.groupCreationController = groupCreation;
+        this.messageStreamController = messageStream;
+        this.chatListService = chats;
+        this.chatUIController = chatUI;
+        this.fileAttachmentController = attachments;
+        this.messageSendController = messageSending;
+        this.chatSearchController = searchController;
+        this.emojiPanelController = emojiController;
+        this.setTimeout = schedule;
+        this.isInitialized = false;
+    }
 
-import { 
-    updateChatAreaUI, 
-    updateChatAreaUIOnly,
-    setupAvatar,
-    showErrorMessage 
-} from './chat-ui.js';
+    setupCreateGroupButton() {
+        const createGroupBtn = this.document.getElementById('create-group-btn');
+        if (!createGroupBtn) return;
 
-import { 
-    loadMessagesFromServer,
-    appendNewMessage,
-    stopMessageStreamForChat,
-    stopAllMessageStreams,
-    resetMessagesState,
-    startGlobalMessageStream,
-    stopGlobalMessageStream
-} from './chat-messages.js';
-
-import { 
-    setupFileAttachment,
-    clearAttachedFiles 
-} from './chat-files.js';
-
-import { 
-    setupMessageSending,
-    sendMessage 
-} from './chat-message-send.js';
-
-import { 
-    setupSearch 
-} from './chat-search.js';
-
-import { 
-    setupEmojiPanel 
-} from './chat-emoji.js';
-
-let isChatInitialized = false;
-
-export {
-    initGrpc,
-    loadChatsFromServer,
-    setCurrentChat,
-    getCurrentChat,
-    createRealChatWithUser,
-    cleanupChatResources,
-    updateChatAreaUI,
-    setupAvatar,
-    showErrorMessage,
-    loadMessagesFromServer,
-    appendNewMessage,
-    stopMessageStreamForChat,
-    stopAllMessageStreams,
-    setupFileAttachment,
-    clearAttachedFiles,
-    setupMessageSending,
-    sendMessage,
-    setupSearch,
-    setupEmojiPanel,
-    startGlobalMessageStream,
-    stopGlobalMessageStream
-};
-
-function setupCreateGroupButton() {
-    const createGroupBtn = document.getElementById('create-group-btn');
-    if (createGroupBtn) {
         const newBtn = createGroupBtn.cloneNode(true);
         createGroupBtn.parentNode.replaceChild(newBtn, createGroupBtn);
-        
-        newBtn.addEventListener('click', (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            showCreateGroupModal();
+        newBtn.addEventListener('click', event => {
+            event.preventDefault();
+            event.stopPropagation();
+            this.groupCreationController.show();
         });
     }
-}
 
-function updateUserInfo() {
-    const userEmail = document.getElementById('user-email');
-    if (userEmail && state.currentUser) {
-        // Показываем имя, если есть, иначе — email без домена
-        const displayName =
-            state.currentUser.name ||
-            state.currentUser.email?.split('@')[0] ||
-            'Пользователь';
-        userEmail.textContent = displayName;
-        console.log('Имя пользователя обновлено:', displayName);
-    }
+    updateUserInfo() {
+        const userEmail = this.document.getElementById('user-email');
+        if (userEmail && this.state.currentUser) {
+            const displayName =
+                this.state.currentUser.name ||
+                this.state.currentUser.email?.split('@')[0] ||
+                'Пользователь';
+            userEmail.textContent = displayName;
+            console.log('Имя пользователя обновлено:', displayName);
+        }
 
-    const chatAvatar = document.getElementById('chat-avatar');
-    if (chatAvatar && state.userAvatar) {
-        chatAvatar.src = state.userAvatar;
-    } else if (chatAvatar) {
-        const savedAvatar = localStorage.getItem('userAvatar');
-        if (savedAvatar) {
-            state.userAvatar = savedAvatar;
-            chatAvatar.src = savedAvatar;
+        const chatAvatar = this.document.getElementById('chat-avatar');
+        if (chatAvatar && this.state.userAvatar) {
+            chatAvatar.src = this.state.userAvatar;
+        } else if (chatAvatar) {
+            const savedAvatar = this.storage.getItem('userAvatar');
+            if (savedAvatar) {
+                this.state.userAvatar = savedAvatar;
+                chatAvatar.src = savedAvatar;
+            }
         }
     }
-}
 
-/**
- * ЯВНЫЙ сброс инициализации.
- * Вызывать ТОЛЬКО когда состояние чата реально изменилось:
- *  - logout
- *  - смена сервера
- *  - смена аккаунта
- *  - восстановление после критической ошибки
- */
-export function resetChatInitialization() {
-    isChatInitialized = false;
-    console.log('🔄 Флаг инициализации чата сброшен (нужна полная переинициализация)');
-}
-
-/**
- * Полная инициализация чата. Выполняется один раз.
- */
-export async function setupChatHandlers() {
-    // Если уже инициализировано — только обновляем UI, ничего не пересоздаём
-    if (isChatInitialized) {
-        console.log('✅ Чат уже инициализирован, обновляем только UI');
-        updateUserInfo();
-        setupAvatar();
-        await updateChatAreaUIOnly();
-        return;
+    resetInitialization() {
+        this.isInitialized = false;
+        console.log('🔄 Флаг инициализации чата сброшен (нужна полная переинициализация)');
     }
 
-    console.log('🚀 Полная инициализация чата...');
+    async setup() {
+        if (this.isInitialized) {
+            console.log('✅ Чат уже инициализирован, обновляем только UI');
+            this.updateUserInfo();
+            this.chatUIController.setupAvatar();
+            await this.chatUIController.updateChatAreaUIOnly();
+            return;
+        }
 
-    updateUserInfo();
-    
-    // Останавливаем старый стрим, если вдруг остался
-    await stopGlobalMessageStream();
-    await new Promise(resolve => setTimeout(resolve, 300));
-    
-    // Загружаем чаты (внутри загружаются и пользователи)
-    await loadChatsFromServer();
-    
-    // Настройка UI и обработчиков (один раз)
-    updateUserInfo();
-    setupAvatar();
-    setupCreateGroupButton();
-    setupFileAttachment();
-    setupMessageSending();
-    setupSearch();
-    setupEmojiPanel();
-    
-    // Обновляем область чата
-    await updateChatAreaUI();
-    
-    await new Promise(resolve => setTimeout(resolve, 200));
-    
-    // Запускаем стрим если есть чаты
-    if (state.chats && state.chats.length > 0) {
-        console.log('🚀 Запуск стрима сообщений после инициализации чата');
-        await startGlobalMessageStream();
-    } else {
-        console.log('Нет чатов, стрим не запущен');
+        console.log('🚀 Полная инициализация чата...');
+        this.updateUserInfo();
+
+        await this.messageStreamController.stopGlobalMessageStream();
+        await new Promise(resolve => this.setTimeout(resolve, 300));
+        await this.chatListService.loadFromServer();
+
+        this.updateUserInfo();
+        this.chatUIController.setupAvatar();
+        this.setupCreateGroupButton();
+        this.fileAttachmentController.setup();
+        this.messageSendController.setup();
+        this.chatSearchController.setup();
+        this.emojiPanelController.setup();
+
+        await this.chatUIController.updateChatAreaUI();
+        await new Promise(resolve => this.setTimeout(resolve, 200));
+
+        if (this.state.chats && this.state.chats.length > 0) {
+            console.log('🚀 Запуск стрима сообщений после инициализации чата');
+            await this.messageStreamController.startGlobalMessageStream();
+        } else {
+            console.log('Нет чатов, стрим не запущен');
+        }
+
+        this.isInitialized = true;
+        console.log('✅ Чат полностью инициализирован');
     }
-    
-    isChatInitialized = true;
-    console.log('✅ Чат полностью инициализирован');
 }
+
+const chatController = new ChatController();
+
+export { ChatController, chatController };

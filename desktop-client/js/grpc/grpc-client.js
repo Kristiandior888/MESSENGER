@@ -3,96 +3,98 @@ const fs = require('fs');
 const grpc = require('@grpc/grpc-js');
 const protoLoader = require('@grpc/proto-loader');
 
-// Текущая директория: desktop-client
-console.log('__dirname:', __dirname);
-
-// Пробуем относительный путь
-let PROTO_PATH = path.join(__dirname, 'Protos/messenger.proto');
-
-console.log('PROTO_PATH:', PROTO_PATH);
-console.log('Существует ли:', fs.existsSync(PROTO_PATH));
-
-// Адрес сервера по умолчанию
 const DEFAULT_SERVER_ADDRESS = '192.168.0.21:7212';
+const PROTO_PATH = path.join(__dirname, 'Protos', 'messenger.proto');
 
-let currentServerAddress = DEFAULT_SERVER_ADDRESS;
-let currentClient = null;
+class GrpcClientProvider {
+    constructor({
+        address = DEFAULT_SERVER_ADDRESS,
+        storage = globalThis.localStorage,
+        window = globalThis.window
+    } = {}) {
+        if (!fs.existsSync(PROTO_PATH)) {
+            throw new Error(`gRPC proto-файл не найден: ${PROTO_PATH}`);
+        }
 
-// Загружаем proto
-const packageDefinition = protoLoader.loadSync(PROTO_PATH, {
-    keepCase: true,
-    longs: String,
-    enums: String,
-    defaults: true,
-    oneofs: true
-});
+        const packageDefinition = protoLoader.loadSync(PROTO_PATH, {
+            keepCase: true,
+            longs: String,
+            enums: String,
+            defaults: true,
+            oneofs: true
+        });
+        const protoDescriptor = grpc.loadPackageDefinition(packageDefinition);
+        this.messenger = protoDescriptor.messenger;
+        this.currentServerAddress = this.getInitialAddress(address, storage);
+        this.currentClient = this.createClient(this.currentServerAddress);
+        this.client = this.createClientProxy();
 
-const protoDescriptor = grpc.loadPackageDefinition(packageDefinition);
-const messenger = protoDescriptor.messenger;
-
-// Функция для создания клиента с нужным адресом
-function createClient(address) {
-    // Создаем клиент с SSL (отключаем проверку для разработки)
-    const sslCredentials = grpc.credentials.createSsl(null, null, null, { rejectUnauthorized: false });
-    const client = new messenger.Messenger(address, sslCredentials);
-    console.log('gRPC клиент создан для адреса:', address);
-    return client;
-}
-
-// function createClient(address) {
-//     const sslCredentials = grpc.credentials.createSsl();
-//     const client = new messenger.Messenger(address, sslCredentials);
-//     console.log('gRPC клиент создан для адреса:', address);
-//     return client;
-// }
-
-// Загружаем сохраненный IP из localStorage (для Electron)
-if (typeof localStorage !== 'undefined') {
-    const savedIp = localStorage.getItem('serverIp');
-    if (savedIp && savedIp.includes(':')) {
-        currentServerAddress = savedIp;
-    } else if (savedIp) {
-        currentServerAddress = `${savedIp}:7212`;
+        if (window) {
+            window.grpc = window.grpc || {};
+            window.grpc.Metadata = grpc.Metadata;
+        }
     }
-}
 
-// Создаем начального клиента
-currentClient = createClient(currentServerAddress);
+    getInitialAddress(defaultAddress, storage) {
+        let address = defaultAddress;
+        if (storage) {
+            const savedAddress = storage.getItem('serverIp');
+            if (savedAddress) {
+                address = savedAddress.includes(':') ? savedAddress : `${savedAddress}:7212`;
+            }
+        }
+        return address;
+    }
 
-// Экспортируем клиент с возможностью обновления
-const clientProxy = new Proxy(currentClient, {
-    get(target, prop) {
-        if (prop === 'updateAddress') {
-            return (newAddress) => {
-                if (!newAddress.includes(':')) {
-                    newAddress = `${newAddress}:7212`;
+    createClient(address) {
+        const credentials = grpc.credentials.createSsl(
+            null,
+            null,
+            null,
+            { rejectUnauthorized: false }
+        );
+        const client = new this.messenger.Messenger(address, credentials);
+        console.log('gRPC клиент создан для адреса:', address);
+        return client;
+    }
+
+    createClientProxy() {
+        return new Proxy({}, {
+            get: (_target, property) => {
+                if (property === 'updateAddress') {
+                    return address => this.updateAddress(address);
                 }
-                currentServerAddress = newAddress;
-                currentClient = createClient(currentServerAddress);
-                // Обновляем прокси
-                Object.setPrototypeOf(clientProxy, Object.getPrototypeOf(currentClient));
-                Object.assign(clientProxy, currentClient);
-                console.log('✅ Адрес сервера обновлен:', currentServerAddress);
-                return true;
-            };
-        }
-        if (prop === 'getCurrentAddress') {
-            return () => currentServerAddress;
-        }
-        
-        // Проксируем вызовы к текущему клиенту
-        const value = target[prop];
-        if (typeof value === 'function') {
-            return value.bind(target);
-        }
-        return value;
-    }
-});
+                if (property === 'getCurrentAddress') {
+                    return () => this.currentServerAddress;
+                }
 
-// Экспортируем Metadata для использования в других модулях
-if (typeof window !== 'undefined') {
-    window.grpc = window.grpc || {};
-    window.grpc.Metadata = grpc.Metadata;
+                const value = this.currentClient[property];
+                return typeof value === 'function' ? value.bind(this.currentClient) : value;
+            },
+            has: (_target, property) =>
+                property === 'updateAddress' ||
+                property === 'getCurrentAddress' ||
+                property in this.currentClient,
+            ownKeys: () => Reflect.ownKeys(this.currentClient),
+            getOwnPropertyDescriptor: (_target, property) => {
+                const descriptor = Object.getOwnPropertyDescriptor(this.currentClient, property);
+                return descriptor ? { ...descriptor, configurable: true } : undefined;
+            },
+            getPrototypeOf: () => Object.getPrototypeOf(this.currentClient)
+        });
+    }
+
+    updateAddress(address) {
+        const normalizedAddress = address.includes(':') ? address : `${address}:7212`;
+        this.currentServerAddress = normalizedAddress;
+        this.currentClient = this.createClient(normalizedAddress);
+        console.log('✅ Адрес сервера обновлен:', normalizedAddress);
+        return true;
+    }
 }
 
+const grpcClientProvider = new GrpcClientProvider();
+const clientProxy = grpcClientProvider.client;
+
+export { GrpcClientProvider, grpcClientProvider };
 export default clientProxy;

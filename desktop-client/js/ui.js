@@ -1,125 +1,108 @@
-// js/ui.js
-
-// Хранилище всех экранов
-const screens = {
-    loginRequest: null,
-    loginVerify: null,
-    chat: null,
-    profile: null,
-    settings: null
+const SCREEN_DEFINITIONS = {
+    loginRequest: { id: 'screen-login-request', page: 'pages/login-request.html' },
+    loginVerify: { id: 'screen-login-verify', page: 'pages/login-verify.html' },
+    chat: { id: 'screen-chat', page: 'pages/chat.html' },
+    profile: { id: 'screen-profile', page: 'pages/profile.html' },
+    settings: { id: 'screen-settings', page: 'pages/settings.html' }
 };
 
-let isInitialized = false;
+const SCREEN_HANDLERS = {
+    chat: async () => {
+        const { chatController } = await import('./handlers/chat/index.js');
+        await chatController.setup();
+    },
+    loginRequest: async () => {
+        const { loginRequestController } = await import('./handlers/loginRequestHandlers.js');
+        loginRequestController.setup();
+    },
+    loginVerify: async () => {
+        const { loginVerifyController } = await import('./handlers/loginVerifyHandlers.js');
+        loginVerifyController.setup();
+    },
+    profile: async () => {
+        const { profileController } = await import('./handlers/profileHandlers.js');
+        profileController.setup();
+    },
+    settings: async () => {
+        const { settingsController } = await import('./handlers/settingsHandlers.js');
+        settingsController.setup();
+    }
+};
 
-// Загрузка одной страницы
-async function loadPage(url) {
-    try {
-        const response = await fetch(url);
-        return await response.text();
-    } catch (error) {
-        console.error('Ошибка загрузки страницы:', error);
-        return '<div style="color: red; padding: 20px;">Ошибка загрузки</div>';
+class ScreenManager {
+    constructor({
+        document = globalThis.document,
+        loadPage = page => globalThis.window.require('electron').ipcRenderer.invoke('screens:load', page)
+    } = {}) {
+        this.document = document;
+        this.pageLoader = loadPage;
+        this.screens = Object.fromEntries(
+            Object.keys(SCREEN_DEFINITIONS).map(name => [name, null])
+        );
+        this.isInitialized = false;
+    }
+
+    async loadPage(url) {
+        return this.pageLoader(url);
+    }
+
+    async initialize() {
+        if (this.isInitialized) return;
+
+        console.log('Инициализация всех экранов...');
+
+        const content = this.document.getElementById('content');
+        if (!content) return;
+
+        const names = Object.keys(SCREEN_DEFINITIONS);
+        const pages = await Promise.all(
+            names.map(name => this.loadPage(SCREEN_DEFINITIONS[name].page))
+        );
+
+        names.forEach((name, index) => {
+            const screen = this.document.createElement('div');
+            screen.id = SCREEN_DEFINITIONS[name].id;
+            screen.className = 'screen';
+            screen.innerHTML = pages[index];
+            this.screens[name] = screen;
+            content.appendChild(screen);
+        });
+
+        this.hideAll();
+        this.isInitialized = true;
+        console.log('✅ Все экраны инициализированы');
+    }
+
+    hideAll() {
+        Object.values(this.screens).forEach(screen => {
+            if (screen) screen.style.display = 'none';
+        });
+    }
+
+    async show(name) {
+        console.log('📺 Показ экрана:', name);
+
+        if (!this.isInitialized) {
+            await this.initialize();
+        }
+
+        this.hideAll();
+
+        const screen = this.screens[name];
+        if (!screen) {
+            console.error('❌ Экран не найден:', name);
+            return;
+        }
+
+        screen.style.display = 'block';
+        await SCREEN_HANDLERS[name]?.();
+    }
+
+    get(name) {
+        return this.screens[name];
     }
 }
 
-// Инициализация всех экранов при старте
-export async function initScreens() {
-    if (isInitialized) return;
+const screenManager = new ScreenManager();
 
-    console.log('Инициализация всех экранов...');
-
-    const content = document.getElementById('content');
-    if (!content) return;
-
-    const [loginRequestHtml, loginVerifyHtml, chatHtml, profileHtml, settingsHtml] = await Promise.all([
-        loadPage('pages/login-request.html'),
-        loadPage('pages/login-verify.html'),
-        loadPage('pages/chat.html'),
-        loadPage('pages/profile.html'),
-        loadPage('pages/settings.html')
-    ]);
-
-    screens.loginRequest = document.createElement('div');
-    screens.loginRequest.id = 'screen-login-request';
-    screens.loginRequest.className = 'screen';
-    screens.loginRequest.innerHTML = loginRequestHtml;
-
-    screens.loginVerify = document.createElement('div');
-    screens.loginVerify.id = 'screen-login-verify';
-    screens.loginVerify.className = 'screen';
-    screens.loginVerify.innerHTML = loginVerifyHtml;
-
-    screens.chat = document.createElement('div');
-    screens.chat.id = 'screen-chat';
-    screens.chat.className = 'screen';
-    screens.chat.innerHTML = chatHtml;
-
-    screens.profile = document.createElement('div');
-    screens.profile.id = 'screen-profile';
-    screens.profile.className = 'screen';
-    screens.profile.innerHTML = profileHtml;
-
-    screens.settings = document.createElement('div');
-    screens.settings.id = 'screen-settings';
-    screens.settings.className = 'screen';
-    screens.settings.innerHTML = settingsHtml;
-
-    content.appendChild(screens.loginRequest);
-    content.appendChild(screens.loginVerify);
-    content.appendChild(screens.chat);
-    content.appendChild(screens.profile);
-    content.appendChild(screens.settings);
-
-    hideAllScreens();
-
-    isInitialized = true;
-    console.log('✅ Все экраны инициализированы');
-}
-
-// Скрыть все экраны
-function hideAllScreens() {
-    Object.values(screens).forEach(screen => {
-        if (screen) screen.style.display = 'none';
-    });
-}
-
-// Показать нужный экран
-export async function showScreen(screenName) {
-    console.log('📺 Показ экрана:', screenName);
-
-    if (!isInitialized) {
-        await initScreens();
-    }
-
-    hideAllScreens();
-
-    const targetScreen = screens[screenName];
-    if (!targetScreen) {
-        console.error('❌ Экран не найден:', screenName);
-        return;
-    }
-
-    targetScreen.style.display = 'block';
-
-    if (screenName === 'chat') {
-        const chatModule = await import('./handlers/chat/index.js');
-        await chatModule.setupChatHandlers();
-    } else if (screenName === 'loginRequest') {
-        const { setupLoginRequestHandlers } = await import('./handlers/loginRequestHandlers.js');
-        setupLoginRequestHandlers();
-    } else if (screenName === 'loginVerify') {
-        const { setupLoginVerifyHandlers } = await import('./handlers/loginVerifyHandlers.js');
-        setupLoginVerifyHandlers();
-    } else if (screenName === 'profile') {
-        const { setupProfileHandlers } = await import('./handlers/profileHandlers.js');
-        setupProfileHandlers();
-    } else if (screenName === 'settings') {
-        const { setupSettingsHandlers } = await import('./handlers/settingsHandlers.js');
-        setupSettingsHandlers();
-    }
-}
-
-// Получить DOM элемент экрана
-export function getScreen(screenName) {
-    return screens[screenName];
-}
+export { ScreenManager, screenManager };

@@ -1,84 +1,69 @@
-// js/handlers/groups/group-actions.js
 import { state } from '../../app.js';
-import { showScreen } from '../../ui.js';
-import { loadMessagesFromServer } from '../chat/chat-messages.js';
-import { updateChatsList } from './index.js';
-import { showErrorMessage } from '../chat/chat-ui.js';
-import { showNotification } from '../../utils/notificationUtils.js';
+import { notificationService } from '../../utils/notificationUtils.js';
 
-/**
- * Выход из группы
- */
-export async function leaveGroup(groupId) {
-    try {
-        // TODO: Добавить API для выхода из группы, когда будет реализовано на бэкенде
-        // const { service } = await initGrpc();
-        // await service.leaveGroup(groupId);
-        
-        const group = state.chats.find(c => c.id === groupId);
-        const groupName = group?.name || 'Группа';
-        
-        // Удаляем из локального списка
-        const index = state.chats.findIndex(c => c.id === groupId);
-        if (index !== -1) {
-            state.chats.splice(index, 1);
-        }
-        
-        await updateChatsList();
-        
-        // Если вышли из текущего чата, переключаемся на первый доступный
-        if (state.currentChat === groupId) {
-            state.currentChat = state.chats[0]?.id || null;
-            if (state.currentChat) {
-                await loadMessagesFromServer(state.currentChat);
-            } else {
-                const { updateChatAreaUI } = await import('../chat/chat-ui.js');
-                await updateChatAreaUI();
+class GroupActionsController {
+    constructor({
+        state: appState = state,
+        document = globalThis.document,
+        loadMessagesFromServer: loadMessages = async (...args) => {
+            const { messageStreamController } = await import('../chat/chat-messages.js');
+            return messageStreamController.loadMessagesFromServer(...args);
+        },
+        updateChatsList: refreshChats = async (...args) => {
+            const { chatListController } = await import('./index.js');
+            return chatListController.updateChatsList(...args);
+        },
+        notificationService: notifications = notificationService
+    } = {}) {
+        this.state = appState;
+        this.document = document;
+        this.loadMessagesFromServer = loadMessages;
+        this.updateChatsList = refreshChats;
+        this.notificationService = notifications;
+    }
+
+    async leaveGroup(groupId) {
+        try {
+            // The server has no group-leave endpoint yet, so this is local-only.
+            const group = this.state.chats.find(chat => chat.id === groupId);
+            const groupName = group?.name || 'Группа';
+
+            const index = this.state.chats.findIndex(chat => chat.id === groupId);
+            if (index !== -1) {
+                this.state.chats.splice(index, 1);
             }
+
+            await this.updateChatsList();
+
+            if (this.state.currentChat === groupId) {
+                this.state.currentChat = this.state.chats[0]?.id || null;
+                if (this.state.currentChat) {
+                    await this.loadMessagesFromServer(this.state.currentChat);
+                } else {
+                    const { chatUIController } = await import('../chat/chat-ui.js');
+                    await chatUIController.updateChatAreaUI();
+                }
+            }
+
+            this.notificationService.showNotification(`Вы вышли из группы "${groupName}"`);
+        } catch (error) {
+            console.error('Ошибка выхода из группы:', error);
+            this.notificationService.showErrorToast('Не удалось выйти из группы');
         }
-        
-        showNotification(`Вы вышли из группы "${groupName}"`);
-    } catch (error) {
-        console.error('Ошибка выхода из группы:', error);
-        showErrorMessage('Не удалось выйти из группы');
     }
-}
 
-/**
- * Очистка истории чата
- */
-export function clearChatHistory(chatId) {
-    // Очищаем сообщения в DOM
-    const messagesDiv = document.getElementById('messages');
-    if (messagesDiv && state.currentChat === chatId) {
-        messagesDiv.innerHTML = '<div class="no-messages">Нет сообщений. Напишите первое сообщение!</div>';
+    clearChatHistory(chatId) {
+        const messagesDiv = this.document.getElementById('messages');
+        if (messagesDiv && this.state.currentChat === chatId) {
+            messagesDiv.innerHTML = '<div class="no-messages">Нет сообщений. Напишите первое сообщение!</div>';
+        }
+
+        console.log(`Очистка истории чата ${chatId}`);
+        this.notificationService.showNotification('История очищена');
     }
-    
-    // TODO: Добавить API для очистки истории на сервере
-    console.log(`Очистка истории чата ${chatId}`);
-    showNotification('История очищена');
+
 }
 
+const groupActionsController = new GroupActionsController();
 
-/**
- * Выход из системы (глобальный)
- */
-export function logout() {
-    console.log('🚪 Выход из системы');
-    
-    // Очищаем localStorage
-    localStorage.removeItem('token');
-    localStorage.removeItem('userData');
-    localStorage.removeItem('userAvatar');
-    
-    // Очищаем состояние
-    state.isAuthenticated = false;
-    state.currentUser = null;
-    state.token = null;
-    state.currentChat = null;
-    state.userAvatar = null;
-    state.chats = [];
-    
-    // Показываем экран входа
-    showScreen('login');
-}
+export { GroupActionsController, groupActionsController };
