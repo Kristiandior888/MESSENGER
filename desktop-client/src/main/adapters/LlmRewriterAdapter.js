@@ -7,7 +7,7 @@ class LlmRewriterAdapter extends TextRewriterPort {
     }
 
     async rewrite(text, reason) {
-        console.log(`🤖 [LLM] Отправляем текст на Python-сервис (${reason})...`);
+        console.log(` [LLM] Отправляем текст на Python-сервис (${reason})...`);
         
         try {
             const response = await fetch(`${this.baseUrl}/rewrite`, {
@@ -24,11 +24,11 @@ class LlmRewriterAdapter extends TextRewriterPort {
             }
 
             const data = await response.json();
-            console.log('✅ [LLM] Ответ получен:', data);
+            console.log('[LLM] Ответ получен:', data);
             return data;
             
         } catch (error) {
-            console.error('❌ [LLM] Ошибка связи:', error);
+            console.error('[LLM] Ошибка связи:', error);
             throw new Error('Не удалось связаться с локальной нейросетью. Проверьте, запущен ли Python-сервис.');
         }
     }

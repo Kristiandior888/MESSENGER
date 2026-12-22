@@ -4,12 +4,12 @@ import { addMessage } from '../../utils/messageUtils.js';
 import { initGrpc, getCurrentChat } from './chat-core.js';
 import { attachedFiles, clearAttachedFiles } from './chat-files.js';
 import { showErrorMessage } from './chat-ui.js';
+import { showConfirmModal } from '../../utils/confirmModal.js';
 
 // Подключаем Electron IPC напрямую (так как nodeIntegration: true)
 const { ipcRenderer } = require('electron');
 
 let isSending = false;
-let isInitialized = false;
 let pendingMessages = new Map();
 
 function autoResizeTextarea(textarea) {
@@ -73,9 +73,13 @@ export async function sendMessage() {
             const checkResult = await ipcRenderer.invoke('ai:check-message', text);
 
             if (!checkResult.isClean) {
-                const wantRewrite = confirm(
-                    `В сообщении найдены нежелательные слова: ${checkResult.violations.join(', ')}.\n\nПереформулировать сообщение в корпоративном стиле?`
-                );
+                const wantRewrite = await showConfirmModal({
+                    title: 'Найдены нежелательные слова',
+                    message: `В сообщении найдены нежелательные слова: ${checkResult.violations.join(', ')}.\n\nПереформулировать сообщение в корпоративном стиле?`,
+                    confirmText: 'Переформулировать',
+                    cancelText: 'Отмена',
+                    icon: '✍️'
+                });
 
                 if (wantRewrite) {
                     messageField.disabled = true;
@@ -169,16 +173,11 @@ function updateTempMessageStatus(tempId, newStatus) {
 }
 
 export function setupMessageSending() {
-
     console.log('🔧 Настройка отправки сообщений');
 
     const sendBtn = document.getElementById('send-btn');
     const rewriteBtn = document.getElementById('rewrite-btn');
     let messageField = document.getElementById('message-field');
-
-    console.log('🔍 Кнопка Отправить найдена?', !!sendBtn);
-    console.log('🔍 Кнопка Переформулировать найдена?', !!rewriteBtn);
-    console.log('🔍 Поле ввода найдено?', !!messageField);
 
     if (!sendBtn || !messageField) return;
 
@@ -220,7 +219,13 @@ export function setupMessageSending() {
 
             const text = messageField.value.trim();
             if (!text) {
-                alert('Сначала напишите текст для переформулировки');
+                await showConfirmModal({
+                    title: 'Пустое сообщение',
+                    message: 'Сначала напишите текст, который нужно переформулировать.',
+                    confirmText: 'Понятно',
+                    cancelText: '',
+                    icon: 'ℹ️'
+                });
                 return;
             }
 
@@ -229,15 +234,15 @@ export function setupMessageSending() {
             newRewriteBtn.disabled = true;
 
             try {
-                console.log('📡 Отправляем запрос в Main-процесс...');
+                console.log('Отправляем запрос в Main-процесс...');
                 const result = await ipcRenderer.invoke('ai:rewrite-message', { text, reason: 'manual' });
 
-                console.log('✅ Ответ от нейросети:', result);
+                console.log(' Ответ от нейросети:', result);
                 messageField.value = result.suggested;
                 autoResizeTextarea(messageField);
                 messageField.focus();
             } catch (err) {
-                console.error('❌ Ошибка при переформулировке:', err);
+                console.error('Ошибка при переформулировке:', err);
                 alert('Ошибка при переформулировке. Проверьте, запущен ли Python-сервис.');
             } finally {
                 newRewriteBtn.innerHTML = originalContent;
@@ -245,9 +250,9 @@ export function setupMessageSending() {
             }
         });
     } else {
-        console.error('❌ Кнопка #rewrite-btn не найдена в DOM!');
+        console.error('Кнопка #rewrite-btn не найдена в DOM!');
     }
 
     setTimeout(() => autoResizeTextarea(messageField), 0);
-    console.log('✅ Отправка сообщений и нейросеть настроены');
+    console.log('Отправка сообщений и нейросеть настроены');
 }

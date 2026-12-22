@@ -1,27 +1,30 @@
-import os
+# app/infrastructure/ollama_client.py
 import httpx
 from app.domain.rewriter import Rewriter
+from app.config import OllamaConfig
+
 
 class OllamaClient(Rewriter):
-    def __init__(self):
-        self._url = os.getenv("OLLAMA_URL", "http://localhost:11434")
-        self._model = os.getenv("OLLAMA_MODEL", "qwen2.5:3b") # это вынести в конфиг и передевать объект класса там в другом
+    def __init__(self, config: OllamaConfig):
+        self._config = config
 
     async def rewrite(self, prompt: str, reason: str) -> str:
         async with httpx.AsyncClient() as client:
             try:
                 response = await client.post(
-                    f"{self._url}/api/generate",
+                    f"{self._config.url}/api/generate",
                     json={
-                        "model": self._model,
+                        "model": self._config.model,
                         "prompt": prompt,
                         "stream": False,
-                        "options": {"temperature": 0.3}
+                        "options": {"temperature": self._config.temperature},
                     },
-                    timeout=60.0
+                    timeout=self._config.timeout,
                 )
                 response.raise_for_status()
                 data = response.json()
                 return data.get("response", "")
             except httpx.ConnectError:
-                raise RuntimeError("Нейросеть (Ollama) не запущена. Проверьте сервис.")
+                raise RuntimeError(
+                    "Нейросеть (Ollama) не запущена. Проверьте сервис."
+                )
