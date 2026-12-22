@@ -8,27 +8,26 @@ import { formatMessageTime, formatDateSeparator, getDateKey } from '../../utils/
 class MessageStreamController {
     constructor({
         state: appState = state,
+        chatStore = appState.chatStore,
         document = globalThis.document,
         grpcServiceProvider: grpcProvider = grpcServiceProvider,
         messageStreamManager: streamManager = defaultMessageStreamManager,
         chatSessionService = defaultChatSessionService,
+        chatListController = null,
         isGroupChat: isGroup = (...args) => isGroupChat(...args),
-        updateChatsList: refreshChats = async (...args) => {
-            const { chatListController } = await import('../groups/index.js');
-            return chatListController.updateChatsList(...args);
-        },
         notificationService: notifications = notificationService,
         formatMessageTime: formatTime = formatMessageTime,
         formatDateSeparator: formatDate = formatDateSeparator,
         getDateKey: dateKey = getDateKey,
     } = {}) {
         this.state = appState;
+        this.chatStore = chatStore;
         this.document = document;
         this.grpcServiceProvider = grpcProvider;
         this.messageStreamManager = streamManager;
         this.chatSessionService = chatSessionService;
+        this.chatListController = chatListController;
         this.isGroupChat = isGroup;
-        this.updateChatsList = refreshChats;
         this.notificationService = notifications;
         this.formatMessageTime = formatTime;
         this.formatDateSeparator = formatDate;
@@ -206,11 +205,17 @@ class MessageStreamController {
         return this.messageStreamManager.stop();
     }
 
+    setChatListController(chatListController) {
+        this.chatListController = chatListController;
+    }
+
     updateChatLastMessage(chatId, message) {
-        const chat = this.state.chats?.find(item => item.id === chatId);
+        const chat = this.chatStore.updateChat(chatId, { last_message: message });
         if (chat) {
-            chat.last_message = message;
-            this.updateChatsList();
+            if (!this.chatListController) {
+                throw new Error('ChatListController не настроен для MessageStreamController');
+            }
+            this.chatListController.updateChatsList();
         }
     }
 

@@ -1,5 +1,5 @@
 import { state } from '../../app.js';
-import { groupCreationController } from '../groups/create-group.js';
+import { groupCreationController } from '../groups/index.js';
 import { chatListService } from './chat-list.js';
 import { userDirectoryService } from './chat-users.js';
 import { chatUIController } from './chat-ui.js';
@@ -12,6 +12,7 @@ import { emojiPanelController } from './chat-emoji.js';
 class ChatController {
     constructor({
         state: appState = state,
+        chatStore = appState.chatStore,
         document = globalThis.document,
         storage = globalThis.localStorage,
         groupCreationController: groupCreation = groupCreationController,
@@ -25,6 +26,7 @@ class ChatController {
         setTimeout: schedule = globalThis.setTimeout.bind(globalThis)
     } = {}) {
         this.state = appState;
+        this.chatStore = chatStore;
         this.document = document;
         this.storage = storage;
         this.groupCreationController = groupCreation;
@@ -69,7 +71,7 @@ class ChatController {
         } else if (chatAvatar) {
             const savedAvatar = this.storage.getItem('userAvatar');
             if (savedAvatar) {
-                this.state.userAvatar = savedAvatar;
+                this.chatStore.setUserAvatar(savedAvatar);
                 chatAvatar.src = savedAvatar;
             }
         }

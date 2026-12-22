@@ -9,28 +9,27 @@ import { notificationService } from '../../utils/notificationUtils.js';
 class ChatUIController {
     constructor({
         state: appState = state,
+        chatStore = appState.chatStore,
         document = globalThis.document,
         storage = globalThis.localStorage,
         screenManager = defaultScreenManager,
         chatSessionService = defaultChatSessionService,
+        messageStreamController = null,
         getChatDisplayName: getDisplayName = (...args) => getChatDisplayName(...args),
         isGroupChat: isGroup = (...args) => isGroupChat(...args),
-        loadMessagesFromServer: loadMessages = async (...args) => {
-            const { messageStreamController } = await import('./chat-messages.js');
-            return messageStreamController.loadMessagesFromServer(...args);
-        },
         chatContextMenuController: contextMenu = chatContextMenuController,
         escapeHtml: escape = escapeHtml,
         notificationService: notifications = notificationService
     } = {}) {
         this.state = appState;
+        this.chatStore = chatStore;
         this.document = document;
         this.storage = storage;
         this.screenManager = screenManager;
         this.chatSessionService = chatSessionService;
+        this.messageStreamController = messageStreamController;
         this.getChatDisplayName = getDisplayName;
         this.isGroupChat = isGroup;
-        this.loadMessagesFromServer = loadMessages;
         this.chatContextMenuController = contextMenu;
         this.escapeHtml = escape;
         this.notificationService = notifications;
@@ -75,7 +74,9 @@ class ChatUIController {
             }
 
             if (loadMessages) {
-                await this.loadMessagesFromServer(this.chatSessionService.getCurrentChat());
+                await this.getMessageStreamController().loadMessagesFromServer(
+                    this.chatSessionService.getCurrentChat()
+                );
             }
         } else {
             messagesDiv.style.display = 'none';
@@ -102,6 +103,17 @@ class ChatUIController {
 
     async updateChatAreaUIOnly() {
         return this.updateChatAreaUI(false);
+    }
+
+    setMessageStreamController(messageStreamController) {
+        this.messageStreamController = messageStreamController;
+    }
+
+    getMessageStreamController() {
+        if (!this.messageStreamController) {
+            throw new Error('MessageStreamController не настроен для ChatUIController');
+        }
+        return this.messageStreamController;
     }
 
     createChatItemElement(chat) {
@@ -150,7 +162,7 @@ class ChatUIController {
             } else {
                 const savedAvatar = this.storage.getItem('userAvatar');
                 if (savedAvatar) {
-                    this.state.userAvatar = savedAvatar;
+                    this.chatStore.setUserAvatar(savedAvatar);
                     chatAvatar.src = savedAvatar;
                 }
             }

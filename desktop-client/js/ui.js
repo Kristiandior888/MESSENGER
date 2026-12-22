@@ -6,40 +6,30 @@ const SCREEN_DEFINITIONS = {
     settings: { id: 'screen-settings', page: 'pages/settings.html' }
 };
 
-const SCREEN_HANDLERS = {
-    chat: async () => {
-        const { chatController } = await import('./handlers/chat/index.js');
-        await chatController.setup();
-    },
-    loginRequest: async () => {
-        const { loginRequestController } = await import('./handlers/loginRequestHandlers.js');
-        loginRequestController.setup();
-    },
-    loginVerify: async () => {
-        const { loginVerifyController } = await import('./handlers/loginVerifyHandlers.js');
-        loginVerifyController.setup();
-    },
-    profile: async () => {
-        const { profileController } = await import('./handlers/profileHandlers.js');
-        profileController.setup();
-    },
-    settings: async () => {
-        const { settingsController } = await import('./handlers/settingsHandlers.js');
-        settingsController.setup();
-    }
-};
-
 class ScreenManager {
     constructor({
         document = globalThis.document,
-        loadPage = page => globalThis.window.require('electron').ipcRenderer.invoke('screens:load', page)
+        loadPage = page => globalThis.window.require('electron').ipcRenderer.invoke('screens:load', page),
+        handlers = {}
     } = {}) {
         this.document = document;
         this.pageLoader = loadPage;
+        this.handlers = new Map(Object.entries(handlers));
         this.screens = Object.fromEntries(
             Object.keys(SCREEN_DEFINITIONS).map(name => [name, null])
         );
         this.isInitialized = false;
+    }
+
+    registerHandler(name, handler) {
+        if (!Object.prototype.hasOwnProperty.call(SCREEN_DEFINITIONS, name)) {
+            throw new RangeError(`Неизвестный экран: ${name}`);
+        }
+        if (typeof handler !== 'function') {
+            throw new TypeError(`Обработчик экрана "${name}" должен быть функцией`);
+        }
+
+        this.handlers.set(name, handler);
     }
 
     async loadPage(url) {
@@ -95,7 +85,7 @@ class ScreenManager {
         }
 
         screen.style.display = 'block';
-        await SCREEN_HANDLERS[name]?.();
+        await this.handlers.get(name)?.();
     }
 
     get(name) {

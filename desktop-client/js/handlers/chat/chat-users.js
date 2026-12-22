@@ -4,22 +4,23 @@ import { grpcServiceProvider } from './grpc-init.js';
 class UserDirectoryService {
     constructor({
         state: appState = state,
+        chatStore = appState.chatStore,
         grpcServiceProvider: grpcProvider = grpcServiceProvider,
-        refreshChats = async () => {
-            const { chatListController } = await import('../groups/index.js');
-            return chatListController.updateChatsList();
-        },
-        updateChatArea = async () => {
-            const { chatUIController } = await import('./chat-ui.js');
-            return chatUIController.updateChatAreaUI();
-        }
+        chatListController = null,
+        chatUIController = null
     } = {}) {
         this.state = appState;
+        this.chatStore = chatStore;
         this.grpcServiceProvider = grpcProvider;
-        this.refreshChats = refreshChats;
-        this.updateChatArea = updateChatArea;
+        this.chatListController = chatListController;
+        this.chatUIController = chatUIController;
         this.userNames = new Map();
         this.userEmails = new Map();
+    }
+
+    setControllers({ chatListController, chatUIController }) {
+        this.chatListController = chatListController;
+        this.chatUIController = chatUIController;
     }
 
     async loadAllFromServer() {
@@ -119,14 +120,22 @@ class UserDirectoryService {
             if (chat.type === 'GROUP' || chat.type === 1) continue;
 
             if (chat.other_user_id && this.userNames.has(chat.other_user_id)) {
-                chat.other_user_name = this.userNames.get(chat.other_user_id);
-                chat.other_user_email = this.userEmails.get(chat.other_user_id);
+                this.chatStore.updateChat(chat.id, {
+                    other_user_name: this.userNames.get(chat.other_user_id),
+                    other_user_email: this.userEmails.get(chat.other_user_id)
+                });
             }
         }
 
-        await this.refreshChats();
+        if (!this.chatListController) {
+            throw new Error('ChatListController не настроен для UserDirectoryService');
+        }
+        await this.chatListController.updateChatsList();
         if (this.state.currentChat) {
-            await this.updateChatArea();
+            if (!this.chatUIController) {
+                throw new Error('ChatUIController не настроен для UserDirectoryService');
+            }
+            await this.chatUIController.updateChatAreaUI();
         }
     }
 }

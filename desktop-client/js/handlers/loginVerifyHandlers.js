@@ -5,18 +5,35 @@ import grpcService from '../grpc/grpc-service.js';
 class LoginVerifyController {
     constructor({
         state: appState = state,
+        chatStore = appState.chatStore,
         screenManager = defaultScreenManager,
         grpcService: service = grpcService,
         storage = globalThis.localStorage,
         document = globalThis.document
     } = {}) {
         this.state = appState;
+        this.chatStore = chatStore;
         this.screenManager = screenManager;
         this.grpcService = service;
         this.storage = storage;
         this.document = document;
         this.isVerifying = false;
         this.isInitialized = false;
+        this.chatLifecycle = null;
+    }
+
+    setChatLifecycle(chatLifecycle) {
+        if (typeof chatLifecycle?.resetInitialization !== 'function') {
+            throw new TypeError('LoginVerifyController requires a chat initialization reset callback');
+        }
+        this.chatLifecycle = chatLifecycle;
+    }
+
+    async resetChatInitialization() {
+        if (!this.chatLifecycle) {
+            throw new Error('Chat lifecycle is not configured for LoginVerifyController');
+        }
+        await this.chatLifecycle.resetInitialization();
     }
 
     setup() {
@@ -118,24 +135,21 @@ class LoginVerifyController {
             const response = await this.grpcService.verifyEmailCode(email, code);
 
             if (response.success && response.user) {
-                this.state.isAuthenticated = true;
-                this.state.token = response.token;
-                this.state.currentUser = {
+                const currentUser = {
                     id: response.user.id,
                     email: response.user.email,
                     name: response.user.name || response.user.email.split('@')[0],
                     avatar_url: response.user.avatar_url
                 };
-                this.state.currentChat = null;
+                this.state.authenticate(currentUser, response.token);
+                this.chatStore.setCurrentChat(null);
 
-                this.storage.setItem('token', response.token);
-                this.storage.setItem('userData', JSON.stringify(this.state.currentUser));
+                this.state.persistAuthentication(this.storage);
                 this.storage.removeItem('pendingEmail');
 
                 console.log('Добро пожаловать,', this.state.currentUser.name);
 
-                const { chatController } = await import('./chat/index.js');
-                chatController.resetInitialization();
+                await this.resetChatInitialization();
                 await this.screenManager.show('chat');
             } else {
                 this.showError(response.error || 'Неверный код подтверждения');
@@ -164,8 +178,7 @@ class LoginVerifyController {
         this.clearError();
 
         try {
-            const { chatController } = await import('./chat/index.js');
-            chatController.resetInitialization();
+            await this.resetChatInitialization();
         } catch (error) {
             console.warn('Не удалось сбросить инициализацию чата:', error);
         }

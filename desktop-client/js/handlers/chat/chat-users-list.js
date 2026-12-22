@@ -6,23 +6,26 @@ import { notificationService } from '../../utils/notificationUtils.js';
 class UserListController {
     constructor({
         state: appState = state,
+        chatStore = appState.chatStore,
         document = globalThis.document,
         chatListService: chats = chatListService,
-        loadMessagesFromServer: loadMessages = async (...args) => {
-            const { messageStreamController } = await import('./chat-messages.js');
-            return messageStreamController.loadMessagesFromServer(...args);
-        },
+        messageStreamController = null,
         escapeHtml: escape = escapeHtml,
         notificationService: notifications = notificationService,
         setTimeout: schedule = globalThis.setTimeout.bind(globalThis)
     } = {}) {
         this.state = appState;
+        this.chatStore = chatStore;
         this.document = document;
         this.chatListService = chats;
-        this.loadMessagesFromServer = loadMessages;
+        this.messageStreamController = messageStreamController;
         this.escapeHtml = escape;
         this.notificationService = notifications;
         this.setTimeout = schedule;
+    }
+
+    setMessageStreamController(messageStreamController) {
+        this.messageStreamController = messageStreamController;
     }
 
     createUserListItem(user) {
@@ -62,7 +65,7 @@ class UserListController {
         const chat = await this.getOrCreateChatWithUser(user);
         if (!chat) return null;
 
-        this.state.currentChat = chat.id;
+        this.chatStore.setCurrentChat(chat.id);
         this.document.querySelectorAll('.chat-item').forEach(item => item.classList.remove('active'));
 
         const targetItem = this.document.querySelector(
@@ -70,7 +73,10 @@ class UserListController {
         );
         if (targetItem) targetItem.classList.add('active');
 
-        await this.loadMessagesFromServer(chat.id);
+        if (!this.messageStreamController) {
+            throw new Error('MessageStreamController не настроен для UserListController');
+        }
+        await this.messageStreamController.loadMessagesFromServer(chat.id);
         return chat;
     }
 

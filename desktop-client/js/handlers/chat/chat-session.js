@@ -1,18 +1,33 @@
 import { state as defaultState } from '../../app.js';
 
 class ChatSessionService {
-    constructor({ state = defaultState } = {}) {
+    constructor({
+        state = defaultState,
+        chatStore = state.chatStore,
+        chatUIController = null,
+        messageStreamController = null
+    } = {}) {
         this.state = state;
+        this.chatStore = chatStore;
+        this.chatUIController = chatUIController;
+        this.messageStreamController = messageStreamController;
         this.currentChatId = null;
+    }
+
+    setControllers({ chatUIController, messageStreamController }) {
+        this.chatUIController = chatUIController;
+        this.messageStreamController = messageStreamController;
     }
 
     async setCurrentChat(chatId) {
         console.log(`Установка текущего чата: ${chatId}`);
-        this.state.currentChat = chatId;
+        this.chatStore.setCurrentChat(chatId);
         this.currentChatId = chatId;
 
-        const { chatUIController } = await import('./chat-ui.js');
-        await chatUIController.updateChatAreaUI();
+        if (!this.chatUIController) {
+            throw new Error('ChatUIController не настроен для ChatSessionService');
+        }
+        await this.chatUIController.updateChatAreaUI();
     }
 
     getCurrentChat() {
@@ -20,10 +35,12 @@ class ChatSessionService {
     }
 
     async cleanup() {
-        const { messageStreamController } = await import('./chat-messages.js');
-        await messageStreamController.stopAllMessageStreams();
+        if (!this.messageStreamController) {
+            throw new Error('MessageStreamController не настроен для ChatSessionService');
+        }
+        await this.messageStreamController.stopAllMessageStreams();
         this.currentChatId = null;
-        this.state.currentChat = null;
+        this.chatStore.setCurrentChat(null);
     }
 }
 

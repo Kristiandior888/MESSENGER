@@ -6,23 +6,33 @@ import { userDirectoryService } from './chat-users.js';
 class ChatListService {
     constructor({
         state: appState = state,
+        chatStore = appState.chatStore,
         grpcServiceProvider: grpcProvider = grpcServiceProvider,
         notificationService: notifications = notificationService,
+        chatListController = null,
         loadAllUsersFromServer: loadUsers = (...args) =>
             userDirectoryService.loadAllFromServer(...args),
         getAllUsersFromCache: getCachedUsers = (...args) =>
             userDirectoryService.getAllUsersFromCache(...args),
-        updateChatsList: refreshChats = async () => {
-            const { chatListController } = await import('../groups/index.js');
-            return chatListController.updateChatsList();
-        }
     } = {}) {
         this.state = appState;
+        this.chatStore = chatStore;
         this.grpcServiceProvider = grpcProvider;
         this.notificationService = notifications;
+        this.chatListController = chatListController;
         this.loadAllUsersFromServer = loadUsers;
         this.getAllUsersFromCache = getCachedUsers;
-        this.updateChatsList = refreshChats;
+    }
+
+    setChatListController(chatListController) {
+        this.chatListController = chatListController;
+    }
+
+    updateChatsList() {
+        if (!this.chatListController) {
+            throw new Error('ChatListController не настроен для ChatListService');
+        }
+        return this.chatListController.updateChatsList();
     }
 
     async loadFromServer() {
@@ -93,9 +103,9 @@ class ChatListService {
                 processedChats.push(chat);
             }
 
-            this.state.chats = processedChats;
+            this.chatStore.setChats(processedChats);
             await this.updateChatsList();
-            return this.state.chats;
+            return this.chatStore.chats;
         } catch (error) {
             console.error('Ошибка загрузки чатов:', error);
             this.notificationService.showErrorToast('Не удалось загрузить список чатов');
@@ -134,7 +144,7 @@ class ChatListService {
                 newChat.other_user_name = userName;
                 newChat.other_user_email = userEmail;
 
-                this.state.chats.unshift(newChat);
+                this.chatStore.addChat(newChat);
                 await this.updateChatsList();
                 return newChat;
             }

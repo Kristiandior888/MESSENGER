@@ -25,9 +25,9 @@ class GrpcClientProvider {
         });
         const protoDescriptor = grpc.loadPackageDefinition(packageDefinition);
         this.messenger = protoDescriptor.messenger;
+        this.Metadata = grpc.Metadata;
         this.currentServerAddress = this.getInitialAddress(address, storage);
         this.currentClient = this.createClient(this.currentServerAddress);
-        this.client = this.createClientProxy();
 
         if (window) {
             window.grpc = window.grpc || {};
@@ -58,32 +58,6 @@ class GrpcClientProvider {
         return client;
     }
 
-    createClientProxy() {
-        return new Proxy({}, {
-            get: (_target, property) => {
-                if (property === 'updateAddress') {
-                    return address => this.updateAddress(address);
-                }
-                if (property === 'getCurrentAddress') {
-                    return () => this.currentServerAddress;
-                }
-
-                const value = this.currentClient[property];
-                return typeof value === 'function' ? value.bind(this.currentClient) : value;
-            },
-            has: (_target, property) =>
-                property === 'updateAddress' ||
-                property === 'getCurrentAddress' ||
-                property in this.currentClient,
-            ownKeys: () => Reflect.ownKeys(this.currentClient),
-            getOwnPropertyDescriptor: (_target, property) => {
-                const descriptor = Object.getOwnPropertyDescriptor(this.currentClient, property);
-                return descriptor ? { ...descriptor, configurable: true } : undefined;
-            },
-            getPrototypeOf: () => Object.getPrototypeOf(this.currentClient)
-        });
-    }
-
     updateAddress(address) {
         const normalizedAddress = address.includes(':') ? address : `${address}:7212`;
         this.currentServerAddress = normalizedAddress;
@@ -94,7 +68,6 @@ class GrpcClientProvider {
 }
 
 const grpcClientProvider = new GrpcClientProvider();
-const clientProxy = grpcClientProvider.client;
 
 export { GrpcClientProvider, grpcClientProvider };
-export default clientProxy;
+export default grpcClientProvider;

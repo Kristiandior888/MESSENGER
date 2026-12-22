@@ -1,3 +1,4 @@
+import { state as defaultState } from '../../app.js';
 import { getChatDisplayName, isGroupChat } from '../../utils/chatUtils.js';
 import { escapeHtml } from '../../utils/domUtils.js';
 import { groupInfoController } from './group-info.js';
@@ -5,28 +6,32 @@ import { groupActionsController } from './group-actions.js';
 
 class ChatContextMenuController {
     constructor({
+        state = defaultState,
+        chatStore = state.chatStore,
         document = globalThis.document,
         confirm: confirmAction = globalThis.confirm.bind(globalThis),
         getChatDisplayName: getDisplayName = getChatDisplayName,
         isGroupChat: isGroup = isGroupChat,
         escapeHtml: escape = escapeHtml,
-        updateChatsList: refreshChats = async (...args) => {
-            const { chatListController } = await import('./index.js');
-            return chatListController.updateChatsList(...args);
-        },
+        chatListController = null,
         groupInfoController: groupInfo = groupInfoController,
         groupActionsController: groupActions = groupActionsController,
         setTimeout: schedule = globalThis.setTimeout.bind(globalThis)
     } = {}) {
+        this.chatStore = chatStore;
         this.document = document;
         this.confirm = confirmAction;
         this.getChatDisplayName = getDisplayName;
         this.isGroupChat = isGroup;
         this.escapeHtml = escape;
-        this.updateChatsList = refreshChats;
+        this.chatListController = chatListController;
         this.groupInfoController = groupInfo;
         this.groupActionsController = groupActions;
         this.setTimeout = schedule;
+    }
+
+    setChatListController(chatListController) {
+        this.chatListController = chatListController;
     }
 
     show(event, chat) {
@@ -70,16 +75,20 @@ class ChatContextMenuController {
         const text = isMuted ? '🔔 Включить уведомления' : '🔕 Выключить уведомления';
 
         return this.createMenuItem(text, () => {
-            chat.notifications = !isMuted;
-            console.log(`Уведомления для ${chat.name}: ${chat.notifications}`);
+            const notifications = !isMuted;
+            this.chatStore.updateChat(chat.id, { notifications });
+            console.log(`Уведомления для ${chat.name}: ${notifications}`);
         });
     }
 
     createPinItem(chat) {
         const text = chat.pinned ? '📌 Открепить чат' : '📌 Закрепить чат';
         return this.createMenuItem(text, () => {
-            chat.pinned = !chat.pinned;
-            this.updateChatsList();
+            this.chatStore.updateChat(chat.id, { pinned: !chat.pinned });
+            if (!this.chatListController) {
+                throw new Error('ChatListController не настроен для ChatContextMenuController');
+            }
+            this.chatListController.updateChatsList();
         });
     }
 

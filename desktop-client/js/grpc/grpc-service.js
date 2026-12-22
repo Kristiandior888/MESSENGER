@@ -1,15 +1,15 @@
 // js/grpc/grpc-service.js
-import client from './grpc-client.js';
+import { grpcClientProvider as defaultGrpcClientProvider } from './grpc-client.js';
 import { state as appState } from '../app.js';
 
 class GrpcService {
     constructor({
-        client: grpcClient = client,
+        grpcClientProvider: clientProvider = defaultGrpcClientProvider,
         state = appState,
-        Metadata: MetadataClass = globalThis.window?.grpc?.Metadata || (grpcClient && grpcClient.Metadata),
+        Metadata: MetadataClass = globalThis.window?.grpc?.Metadata || clientProvider.Metadata,
         storage = globalThis.localStorage
     } = {}) {
-        this.client = grpcClient;
+        this.grpcClientProvider = clientProvider;
         this.state = state;
         this.Metadata = MetadataClass;
         this.storage = storage;
@@ -17,8 +17,8 @@ class GrpcService {
 
     // Метод для обновления адреса сервера
     async updateServerAddress(ipAddress) {
-        if (this.client.updateAddress) {
-            this.client.updateAddress(ipAddress);
+        if (typeof this.grpcClientProvider.updateAddress === 'function') {
+            this.grpcClientProvider.updateAddress(ipAddress);
             console.log('✅ Адрес сервера обновлен в сервисе:', ipAddress);
             
             // Сохраняем в localStorage
@@ -34,17 +34,18 @@ class GrpcService {
     #call(method, request, skipAuth = false) {
         return new Promise((resolve, reject) => {
             const metadata = new this.Metadata();
+            const client = this.grpcClientProvider.currentClient;
             if (!skipAuth && this.state.token) {
                 metadata.add('authorization', `Bearer ${this.state.token}`);
             }
 
-            if (typeof this.client[method] !== 'function') {
+            if (typeof client?.[method] !== 'function') {
                 console.error(`❌ Метод ${method} не существует в клиенте`);
                 reject(new Error(`Метод ${method} не реализован на сервере`));
                 return;
             }
 
-            this.client[method](request, metadata, (error, response) => {
+            client[method](request, metadata, (error, response) => {
                 if (error) {
                     console.error(`❌ Ошибка ${method}:`, error);
                     
@@ -124,17 +125,18 @@ class GrpcService {
     uploadFile(file) {
         return new Promise((resolve, reject) => {
             const metadata = new this.Metadata();
+            const client = this.grpcClientProvider.currentClient;
             if (this.state.token) {
                 metadata.add('authorization', `Bearer ${this.state.token}`);
             }
 
-            if (typeof this.client.UploadFile !== 'function') {
+            if (typeof client?.UploadFile !== 'function') {
                 const fakeId = `local_${Date.now()}_${file.name}`;
                 resolve(fakeId);
                 return;
             }
 
-            const call = this.client.UploadFile(metadata, (error, response) => {
+            const call = client.UploadFile(metadata, (error, response) => {
                 if (error) {
                     console.error('❌ Ошибка загрузки файла:', error);
                     reject(new Error('Не удалось загрузить файл на сервер'));
@@ -194,11 +196,6 @@ class GrpcService {
 }
 
 const grpcService = new GrpcService();
-
-console.log('🔍 Доступные методы gRPC клиента:', 
-    Object.keys(grpcService.client || {})
-        .filter(key => typeof grpcService.client[key] === 'function')
-);
 
 export { GrpcService, grpcService };
 export default grpcService;

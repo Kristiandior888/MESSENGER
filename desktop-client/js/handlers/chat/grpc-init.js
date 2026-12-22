@@ -1,4 +1,5 @@
 import { state } from '../../app.js';
+import { grpcClientProvider } from '../../grpc/grpc-client.js';
 import { MessageStreamManager } from '../../grpc/message-stream-manager.js';
 
 class GrpcServiceProvider {
@@ -37,10 +38,7 @@ const grpcServiceProvider = new GrpcServiceProvider({
 
 messageStreamManager = new MessageStreamManager({
     state,
-    getClient: async () => {
-        const { service } = await grpcServiceProvider.getService();
-        return service.client;
-    }
+    getClient: () => grpcClientProvider.currentClient
 });
 
 export { GrpcServiceProvider, grpcServiceProvider, messageStreamManager };

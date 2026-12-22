@@ -4,22 +4,26 @@ import { notificationService } from '../../utils/notificationUtils.js';
 class GroupActionsController {
     constructor({
         state: appState = state,
+        chatStore = appState.chatStore,
         document = globalThis.document,
-        loadMessagesFromServer: loadMessages = async (...args) => {
-            const { messageStreamController } = await import('../chat/chat-messages.js');
-            return messageStreamController.loadMessagesFromServer(...args);
-        },
-        updateChatsList: refreshChats = async (...args) => {
-            const { chatListController } = await import('./index.js');
-            return chatListController.updateChatsList(...args);
-        },
+        messageStreamController = null,
+        chatListController = null,
+        chatUIController = null,
         notificationService: notifications = notificationService
     } = {}) {
         this.state = appState;
+        this.chatStore = chatStore;
         this.document = document;
-        this.loadMessagesFromServer = loadMessages;
-        this.updateChatsList = refreshChats;
+        this.messageStreamController = messageStreamController;
+        this.chatListController = chatListController;
+        this.chatUIController = chatUIController;
         this.notificationService = notifications;
+    }
+
+    setDependencies({ messageStreamController, chatListController, chatUIController }) {
+        this.messageStreamController = messageStreamController;
+        this.chatListController = chatListController;
+        this.chatUIController = chatUIController;
     }
 
     async leaveGroup(groupId) {
@@ -28,20 +32,25 @@ class GroupActionsController {
             const group = this.state.chats.find(chat => chat.id === groupId);
             const groupName = group?.name || 'Группа';
 
-            const index = this.state.chats.findIndex(chat => chat.id === groupId);
-            if (index !== -1) {
-                this.state.chats.splice(index, 1);
-            }
+            this.chatStore.removeChat(groupId);
 
-            await this.updateChatsList();
+            if (!this.chatListController) {
+                throw new Error('ChatListController не настроен для GroupActionsController');
+            }
+            await this.chatListController.updateChatsList();
 
             if (this.state.currentChat === groupId) {
-                this.state.currentChat = this.state.chats[0]?.id || null;
+                this.chatStore.setCurrentChat(this.state.chats[0]?.id || null);
                 if (this.state.currentChat) {
-                    await this.loadMessagesFromServer(this.state.currentChat);
+                    if (!this.messageStreamController) {
+                        throw new Error('MessageStreamController не настроен для GroupActionsController');
+                    }
+                    await this.messageStreamController.loadMessagesFromServer(this.state.currentChat);
                 } else {
-                    const { chatUIController } = await import('../chat/chat-ui.js');
-                    await chatUIController.updateChatAreaUI();
+                    if (!this.chatUIController) {
+                        throw new Error('ChatUIController не настроен для GroupActionsController');
+                    }
+                    await this.chatUIController.updateChatAreaUI();
                 }
             }
 

@@ -1,22 +1,33 @@
-import { state as defaultState } from '../app.js';
-import { screenManager as defaultScreenManager } from '../ui.js';
-import { themeManager as defaultThemeManager } from '../utils/themeUtils.js';
-import { settingsManager as defaultSettingsManager } from '../utils/settingsUtils.js';
-
 class DesktopClientApplication {
     constructor({
-        state = defaultState,
-        screenManager = defaultScreenManager,
-        themeManager = defaultThemeManager,
-        settingsManager = defaultSettingsManager,
+        state,
+        screenManager,
+        themeManager,
+        settingsManager,
+        stopMessageStream,
         storage = globalThis.localStorage,
         document = globalThis.document,
         window = globalThis.window
     } = {}) {
+        if (
+            typeof state?.resetForLaunch !== 'function' ||
+            typeof state?.persistAuthentication !== 'function' ||
+            typeof screenManager?.initialize !== 'function' ||
+            typeof screenManager?.show !== 'function' ||
+            typeof themeManager?.initialize !== 'function' ||
+            typeof settingsManager?.applyAll !== 'function'
+        ) {
+            throw new TypeError('DesktopClientApplication requires its application dependencies');
+        }
+        if (typeof stopMessageStream !== 'function') {
+            throw new TypeError('DesktopClientApplication requires a message-stream cleanup callback');
+        }
+
         this.state = state;
         this.screenManager = screenManager;
         this.themeManager = themeManager;
         this.settingsManager = settingsManager;
+        this.stopMessageStream = stopMessageStream;
         this.storage = storage;
         this.document = document;
         this.window = window;
@@ -43,12 +54,18 @@ class DesktopClientApplication {
         await this.screenManager.show(initialScreen);
     }
 
-    persistAndStop() {
-        this.state.persistAuthentication(this.storage);
+    async persistAndStop() {
+        try {
+            this.state.persistAuthentication(this.storage);
+        } catch (error) {
+            console.error('Не удалось сохранить данные авторизации при закрытии:', error);
+        }
 
-        import('../handlers/chat/chat-messages.js').then(module => {
-            module.messageStreamController.stopGlobalMessageStream();
-        });
+        try {
+            await this.stopMessageStream();
+        } catch (error) {
+            console.error('Не удалось остановить стрим сообщений при закрытии:', error);
+        }
     }
 }
 

@@ -8,25 +8,28 @@ import { notificationService } from '../../utils/notificationUtils.js';
 class GroupCreationController {
     constructor({
         state: appState = state,
+        chatStore = appState.chatStore,
         document = globalThis.document,
         grpcServiceProvider: grpcProvider = grpcServiceProvider,
         chatListService: chats = chatListService,
         escapeHtml: escape = escapeHtml,
         notificationService: notifications = notificationService,
-        updateChatArea: updateChatUI = async () => {
-            const { chatUIController } = await import('../chat/chat-ui.js');
-            return chatUIController.updateChatAreaUI();
-        }
+        chatUIController = null
     } = {}) {
         this.state = appState;
+        this.chatStore = chatStore;
         this.document = document;
         this.grpcServiceProvider = grpcProvider;
         this.chatListService = chats;
         this.escapeHtml = escape;
         this.notificationService = notifications;
-        this.updateChatArea = updateChatUI;
+        this.chatUIController = chatUIController;
         this.selectedContacts = [];
         this.allContacts = [];
+    }
+
+    setChatUIController(chatUIController) {
+        this.chatUIController = chatUIController;
     }
 
     show() {
@@ -219,11 +222,14 @@ class GroupCreationController {
 
             await this.chatListService.loadFromServer();
             if (response.chat.id) {
-                this.state.currentChat = response.chat.id;
+                this.chatStore.setCurrentChat(response.chat.id);
             }
 
             closeModal();
-            await this.updateChatArea();
+            if (!this.chatUIController) {
+                throw new Error('ChatUIController не настроен для GroupCreationController');
+            }
+            await this.chatUIController.updateChatAreaUI();
             console.log('✅ Группа успешно создана:', response.chat);
         } catch (error) {
             console.error('❌ Ошибка создания группы:', error);

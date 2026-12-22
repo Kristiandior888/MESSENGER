@@ -8,18 +8,19 @@ class SearchNavigationController {
         searchState: currentSearchState = searchState,
         document = globalThis.document,
         renderSearchResults: render = (...args) => searchResultsRenderer.render(...args),
-        loadMessagesFromServer: loadMessages = async chatId => {
-            const { messageStreamController } = await import('../../handlers/chat/chat-messages.js');
-            return messageStreamController.loadMessagesFromServer(chatId);
-        },
+        messageStreamController = null,
         setTimeout: schedule = globalThis.setTimeout.bind(globalThis)
     } = {}) {
         this.state = appState;
         this.searchState = currentSearchState;
         this.document = document;
         this.renderSearchResults = render;
-        this.loadMessagesFromServer = loadMessages;
+        this.messageStreamController = messageStreamController;
         this.setTimeout = schedule;
+    }
+
+    setMessageStreamController(messageStreamController) {
+        this.messageStreamController = messageStreamController;
     }
 
     highlightSearchResults() {
@@ -65,7 +66,10 @@ class SearchNavigationController {
 
         if (!element) {
             try {
-                await this.loadMessagesFromServer(this.state.currentChat);
+                if (!this.messageStreamController) {
+                    throw new Error('MessageStreamController не настроен для SearchNavigationController');
+                }
+                await this.messageStreamController.loadMessagesFromServer(this.state.currentChat);
                 element = this.document.querySelector(`.message[data-message-id="${message.id}"]`);
             } catch (error) {
                 console.warn('Не удалось подгрузить сообщение:', error);

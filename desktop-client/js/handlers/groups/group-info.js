@@ -7,23 +7,26 @@ import { notificationService } from '../../utils/notificationUtils.js';
 class GroupInfoController {
     constructor({
         state: appState = state,
+        chatStore = appState.chatStore,
         document = globalThis.document,
         loadPage = page => globalThis.window.require('electron').ipcRenderer.invoke('screens:load', page),
-        updateChatsList: refreshChats = async (...args) => {
-            const { chatListController } = await import('./index.js');
-            return chatListController.updateChatsList(...args);
-        },
+        chatListController = null,
         escapeHtml: escape = escapeHtml,
         isGroupChat: isGroup = isGroupChat,
         notificationService: notifications = notificationService
     } = {}) {
         this.state = appState;
+        this.chatStore = chatStore;
         this.document = document;
         this.loadPage = loadPage;
-        this.updateChatsList = refreshChats;
+        this.chatListController = chatListController;
         this.escapeHtml = escape;
         this.isGroupChat = isGroup;
         this.notificationService = notifications;
+    }
+
+    setChatListController(chatListController) {
+        this.chatListController = chatListController;
     }
 
     async show(groupId) {
@@ -74,7 +77,7 @@ class GroupInfoController {
         if (notificationsCheckbox) {
             notificationsCheckbox.checked = group.notifications !== false;
             notificationsCheckbox.addEventListener('change', event => {
-                group.notifications = event.target.checked;
+                this.chatStore.updateChat(group.id, { notifications: event.target.checked });
                 console.log(`Уведомления для группы ${group.name}: ${event.target.checked}`);
             });
         }
@@ -82,8 +85,11 @@ class GroupInfoController {
         if (pinnedCheckbox) {
             pinnedCheckbox.checked = group.pinned || false;
             pinnedCheckbox.addEventListener('change', event => {
-                group.pinned = event.target.checked;
-                this.updateChatsList();
+                this.chatStore.updateChat(group.id, { pinned: event.target.checked });
+                if (!this.chatListController) {
+                    throw new Error('ChatListController не настроен для GroupInfoController');
+                }
+                this.chatListController.updateChatsList();
                 console.log(`Закрепление для группы ${group.name}: ${event.target.checked}`);
             });
         }

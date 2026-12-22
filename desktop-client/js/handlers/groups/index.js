@@ -1,35 +1,44 @@
-export { groupCreationController } from './create-group.js';
-export { groupInfoController } from './group-info.js';
-export { chatContextMenuController } from './group-context-menu.js';
-export { groupActionsController } from './group-actions.js';
-
 import { state } from '../../app.js';
 import { getChatDisplayName, isGroupChat } from '../../utils/chatUtils.js';
 import { escapeHtml } from '../../utils/domUtils.js';
+import { groupCreationController } from './create-group.js';
 import { chatContextMenuController } from './group-context-menu.js';
+import { groupActionsController } from './group-actions.js';
+import { groupInfoController } from './group-info.js';
 
 class ChatListController {
     constructor({
         state: appState = state,
+        chatStore = appState.chatStore,
         document = globalThis.document,
-        createChatItemElement = async chat => {
-            const module = await import('../chat/chat-ui.js');
-            return module.chatUIController.createChatItemElement(chat);
-        },
-        createUserListItem = async user => {
-            const module = await import('../chat/chat-users-list.js');
-            return module.userListController.createUserListItem(user);
-        },
-        getAllUsersFromCache = async () => {
-            const module = await import('../chat/chat-users.js');
-            return module.userDirectoryService.getAllUsersFromCache();
-        }
+        chatContextMenuController: contextMenu = chatContextMenuController,
+        createChatItemElement,
+        createUserListItem,
+        getAllUsersFromCache,
+        loadMessagesFromServer
     } = {}) {
         this.state = appState;
+        this.chatStore = chatStore;
         this.document = document;
+        this.chatContextMenuController = contextMenu;
         this.createChatItemElement = createChatItemElement;
         this.createUserListItem = createUserListItem;
         this.getAllUsersFromCache = getAllUsersFromCache;
+        this.loadMessagesFromServer = loadMessagesFromServer;
+    }
+
+    setDependencies({
+        createChatItemElement,
+        createUserListItem,
+        getAllUsersFromCache,
+        loadMessagesFromServer,
+        chatContextMenuController
+    }) {
+        this.createChatItemElement = createChatItemElement;
+        this.createUserListItem = createUserListItem;
+        this.getAllUsersFromCache = getAllUsersFromCache;
+        this.loadMessagesFromServer = loadMessagesFromServer;
+        this.chatContextMenuController = chatContextMenuController;
     }
 
     async updateChatsList() {
@@ -123,15 +132,14 @@ class ChatListController {
         chatItem.addEventListener('click', async () => {
             this.document.querySelectorAll('.chat-item').forEach(item => item.classList.remove('active'));
             chatItem.classList.add('active');
-            this.state.currentChat = chat.id;
-            const { messageStreamController } = await import('../chat/chat-messages.js');
-            await messageStreamController.loadMessagesFromServer(chat.id);
+            this.chatStore.setCurrentChat(chat.id);
+            await this.loadMessagesFromServer(chat.id);
         });
 
         chatItem.addEventListener('contextmenu', event => {
             event.preventDefault();
             event.stopPropagation();
-            chatContextMenuController.show(event, chat);
+            this.chatContextMenuController.show(event, chat);
         });
 
         return chatItem;
@@ -140,4 +148,11 @@ class ChatListController {
 
 const chatListController = new ChatListController();
 
-export { ChatListController, chatListController };
+export {
+    ChatListController,
+    chatListController,
+    groupCreationController,
+    groupInfoController,
+    chatContextMenuController,
+    groupActionsController
+};

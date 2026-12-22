@@ -2,25 +2,43 @@ import { state } from '../app.js';
 import { screenManager as defaultScreenManager } from '../ui.js';
 import { avatarService } from '../utils/avatarUtils.js';
 import { THEMES, themeManager as defaultThemeManager } from '../utils/themeUtils.js';
-import { groupCreationController } from './groups/create-group.js';
 
 class ProfileController {
     constructor({
         state: appState = state,
+        chatStore = appState.chatStore,
         screenManager = defaultScreenManager,
         document = globalThis.document,
         storage = globalThis.localStorage,
+        groupCreationController = null,
         avatarService: avatars = avatarService,
         themeManager = defaultThemeManager,
         alert: showAlert = globalThis.alert.bind(globalThis)
     } = {}) {
         this.state = appState;
+        this.chatStore = chatStore;
         this.screenManager = screenManager;
         this.document = document;
         this.storage = storage;
+        this.groupCreationController = groupCreationController;
         this.avatarService = avatars;
         this.themeManager = themeManager;
         this.alert = showAlert;
+        this.chatLifecycle = null;
+    }
+
+    setGroupCreationController(controller) {
+        if (!controller || typeof controller.show !== 'function') {
+            throw new TypeError('ProfileController requires a group creation controller');
+        }
+        this.groupCreationController = controller;
+    }
+
+    setChatLifecycle(chatLifecycle) {
+        if (typeof chatLifecycle?.cleanupForLogout !== 'function') {
+            throw new TypeError('ProfileController requires a chat cleanup callback');
+        }
+        this.chatLifecycle = chatLifecycle;
     }
 
     setup() {
@@ -55,7 +73,7 @@ class ProfileController {
 
         const savedAvatar = this.avatarService.load();
         if (savedAvatar) {
-            this.state.userAvatar = savedAvatar;
+            this.chatStore.setUserAvatar(savedAvatar);
             profileAvatar.src = savedAvatar;
             this.avatarService.updateAll(savedAvatar);
         }
@@ -110,7 +128,7 @@ class ProfileController {
 
             try {
                 const imageData = await this.avatarService.fileToDataURL(file);
-                this.state.userAvatar = imageData;
+                this.chatStore.setUserAvatar(imageData);
                 this.avatarService.save(imageData);
                 this.avatarService.updateAll(imageData);
 
@@ -135,7 +153,10 @@ class ProfileController {
         const createGroupBtn = this.document.getElementById('create-group-btn');
         if (createGroupBtn) {
             this.replaceWithClone(createGroupBtn).addEventListener('click', () => {
-                groupCreationController.show();
+                if (!this.groupCreationController) {
+                    throw new Error('Group creation controller is not configured for ProfileController');
+                }
+                this.groupCreationController.show();
             });
         }
     }
@@ -147,22 +168,22 @@ class ProfileController {
         this.replaceWithClone(logoutBtn).addEventListener('click', async () => {
             console.log('🚪 Выход из системы через профиль');
 
-            const { chatSessionService } = await import('./chat/chat-session.js');
-            await chatSessionService.cleanup();
-
-            const { chatController } = await import('./chat/index.js');
-            chatController.resetInitialization();
+            if (!this.chatLifecycle) {
+                throw new Error('Chat lifecycle is not configured for ProfileController');
+            }
+            try {
+                await this.chatLifecycle.cleanupForLogout();
+            } catch (error) {
+                console.error('Не удалось завершить чат перед выходом:', error);
+                this.alert('Не удалось корректно завершить чат. Повторите выход.');
+                return;
+            }
 
             this.storage.removeItem('token');
             this.storage.removeItem('userData');
             this.storage.removeItem('userAvatar');
 
-            this.state.isAuthenticated = false;
-            this.state.currentUser = null;
-            this.state.token = null;
-            this.state.currentChat = null;
-            this.state.userAvatar = null;
-            this.state.chats = [];
+            this.state.clearAuthentication();
 
             await this.screenManager.show('loginRequest');
         });

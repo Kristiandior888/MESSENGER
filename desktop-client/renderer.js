@@ -1,6 +1,6 @@
-import { DesktopClientApplication } from './js/application/DesktopClientApplication.js';
+import { desktopClientCompositionRoot } from './js/application/DesktopClientCompositionRoot.js';
 
 console.log('renderer.js загрузился!');
 
-const application = new DesktopClientApplication();
+const application = desktopClientCompositionRoot.createApplication();
 application.start();
